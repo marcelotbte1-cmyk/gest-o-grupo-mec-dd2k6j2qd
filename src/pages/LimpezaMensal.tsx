@@ -215,6 +215,39 @@ export const LimpezaMensal: React.FC = () => {
     }
   }, [temAcesso, abaAtiva, ehLojaPermitida, recarregarPedidoAtual])
 
+  // Atualização LOCAL de itens de pedido (Comprado / Local da Compra): muda só a(s)
+  // linha(s) na grade, sem recarregar a competência e sem resetar o scroll.
+  const atualizarItensPedidoLocal = useCallback(
+    (ids: string[], patch: Partial<LimpezaPedidoItem>) => {
+      const idSet = new Set(ids)
+      const aplicar = (lista: LimpezaPedidoItem[]) =>
+        lista.map((it) => (idSet.has(it.id) ? { ...it, ...patch } : it))
+      setItensPorPedidoMes((prev) => {
+        let mudou = false
+        const copia: Record<string, LimpezaPedidoItem[]> = {}
+        for (const [pid, lista] of Object.entries(prev)) {
+          if (lista.some((it) => idSet.has(it.id))) {
+            mudou = true
+            copia[pid] = aplicar(lista)
+          } else copia[pid] = lista
+        }
+        return mudou ? copia : prev
+      })
+      setItensHistorico((prev) => {
+        let mudou = false
+        const copia: Record<string, LimpezaPedidoItem[]> = {}
+        for (const [pid, lista] of Object.entries(prev)) {
+          if (lista.some((it) => idSet.has(it.id))) {
+            mudou = true
+            copia[pid] = aplicar(lista)
+          } else copia[pid] = lista
+        }
+        return mudou ? copia : prev
+      })
+    },
+    [],
+  )
+
   // Carregar consolidação do mês (Aba Pedido do Mês)
   const recarregarMes = useCallback(async () => {
     if (!competencia) return
@@ -474,6 +507,7 @@ export const LimpezaMensal: React.FC = () => {
             recarregarMes()
             recarregarCatalogo()
           }}
+          onAtualizarItensPedido={atualizarItensPedidoLocal}
         />
       )}
 

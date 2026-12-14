@@ -34,6 +34,8 @@ interface AbaPedidoMesProps {
   lojasCadastradas?: Array<{ id: string; codigo: string; nome: string }>
   carregando: boolean
   onRecarregar: () => void
+  /** Atualização LOCAL dos itens de pedido alterados (sem recarregar a grade inteira). */
+  onAtualizarItensPedido?: (ids: string[], patch: Partial<LimpezaPedidoItem>) => void
 }
 
 interface SecaoFornecedor {
@@ -49,6 +51,7 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
   lojasCadastradas,
   carregando,
   onRecarregar,
+  onAtualizarItensPedido,
 }) => {
   const { toast } = useToast()
   const [busca, setBusca] = React.useState('')
@@ -62,6 +65,8 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
   > | null>(null)
   const [locaisCompra, setLocaisCompra] = React.useState<Record<string, string>>({})
   const [salvandoLocal, setSalvandoLocal] = React.useState<string | null>(null)
+  // Estado local de local_compra por item de pedido (atualização otimista, sem recarregar a grade)
+  const [locaisCompraLocal, setLocaisCompraLocal] = React.useState<Record<string, string>>({})
   // Filtro por Local da Compra ('todas' | 'Mercado Local' | 'Internet')
   const [localFiltro, setLocalFiltro] = React.useState<string>('todas')
   // Comprado: edição otimista por item + confirmação do lote no topo
@@ -198,7 +203,8 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
         title: 'Local da Compra salvo',
         description: `Item: ${itemPedido.catalogo_item_id || 'item do pedido'}.`,
       })
-      onRecarregar()
+      // Atualização LOCAL: só a linha clicada muda (sem recarregar a grade, sem reset de scroll)
+      setLocaisCompraLocal((prev) => ({ ...prev, [itemPedido.id]: valorNovo }))
     } catch (err: any) {
       toast({
         title: 'Erro ao salvar o Local da Compra',
@@ -218,7 +224,10 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
     if (itensPedidos.length === 0) return ''
     const itensSemLocal = itensPedidos.filter((ip) => (ip.local_compra || '').trim() === '')
     const alvo = itensSemLocal.length > 0 ? itensSemLocal[0] : itensPedidos[0]
-    return (locaisCompra[alvo.id] !== undefined ? locaisCompra[alvo.id] : alvo.local_compra) || ''
+    return (
+      locaisCompraLocal[alvo.id] ??
+      ((locaisCompra[alvo.id] !== undefined ? locaisCompra[alvo.id] : alvo.local_compra) || '')
+    )
   }
 
   // Aplica o filtro de Local da Compra e a ordenação escolhida nos cabeçalhos
@@ -242,7 +251,7 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
       })),
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [secoes, ordenacao, localFiltro, itensPorLojaECatalogo, locaisCompra])
+  }, [secoes, ordenacao, localFiltro, itensPorLojaECatalogo, locaisCompra, locaisCompraLocal])
 
   // Checkbox Comprado de um item do catálogo: salva na hora (update otimista com revert).
   // Grava em TODAS as ocorrências do item entre as lojas — o ciclo é consolidado por item.
@@ -270,7 +279,12 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
         title: novoValor ? 'Item marcado como Comprado' : 'Item desmarcado (Não comprado)',
         description: 'Marcação do comprador salva.',
       })
-      onRecarregar()
+      // Atualização LOCAL: só a(s) linha(s) clicada(s) muda(m) — sem recarregar a grade
+      // inteira (que reposicionava o scroll para o primeiro item).
+      onAtualizarItensPedido?.(
+        itensLojas.map((ip) => ip.id),
+        { comprado: novoValor },
+      )
     } catch (err: any) {
       setCompradoLocal((prev) => {
         const copia = { ...prev }
@@ -317,7 +331,8 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
         title: alvo.comprado ? 'Itens marcados como Comprado' : 'Itens desmarcados (Não comprado)',
         description: `${ids.length} item(ns) atualizado(s) em lote.`,
       })
-      onRecarregar()
+      // Atualização LOCAL: só as linhas do lote mudam — sem recarregar a grade inteira.
+      onAtualizarItensPedido?.(ids, { comprado: alvo.comprado })
     } catch (err: any) {
       setCompradoLocal(anteriores)
       toast({
@@ -373,61 +388,47 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
     aoa.push([`Limpeza e Descartável Mensal — competência ${competencia}`])
     aoa.push([])
 
-    const cabecalho = ['FORNECEDOR', 'ITEM / MATERIAL', 'CATEGORIA', 'UNID']
+    const cabecalho = ['FORNECEDOR', 'ITEM / MATERIAL', 'CATEGORIA', 'UNID', 'LOCAL DA COMPRA']
     for (const lj of LOJAS_LIMPEZA) cabecalho.push(`QTD ${lj}`)
     cabecalho.push('TOTAL')
     cabecalho.push('CICLO')
     cabecalho.push('COMPRADO')
     aoa.push(cabecalho)
 
-    for (const sec of secoes) {
-      aoa.push([`>>> ${sec.fornecedor.toUpperCase()} <<<`])
-      let subtotalFornecedor = 0
-      for (const it of sec.itens) {
-        const linha: any[] = [sec.fornecedor, it.item, it.categoria, it.unidade || 'UN']
-        let totalItem = 0
-        for (const lj of LOJAS_LIMPEZA) {
-          const ip = itensPorLojaECatalogo[lj]?.[it.id]
-          const qtd = ip && ip.quantidade_solicitada > 0 ? ip.quantidade_solicitada : ''
-          if (typeof qtd === 'number') totalItem += qtd
-          linha.push(qtd)
-        }
-        totalItem = 0
-        for (const lj of LOJAS_LIMPEZA) {
-          const ip = itensPorLojaECatalogo[lj]?.[it.id]
-          totalItem += ip?.quantidade_solicitada || 0
-        }
-        subtotalFornecedor += totalItem
-        linha.push(totalItem)
-        const itensLojas = LOJAS_LIMPEZA.map((lj) => itensPorLojaECatalogo[lj]?.[it.id]).filter(
-          Boolean,
-        ) as LimpezaPedidoItem[]
-        linha.push(cicloDoItem(itensLojas, (ip) => compradoEfetivo(ip.id, ip.comprado)))
-        linha.push(
-          cicloDoItem(itensLojas, (ip) => compradoEfetivo(ip.id, ip.comprado)) === 'Comprado'
-            ? 'Sim'
-            : 'Não',
-        )
-        aoa.push(linha)
+    // Exportação: só itens pedidos (qtd > 0 em alguma loja), SEM linhas em branco,
+    // ordenados por nome do produto e respeitando o filtro de Local da Compra da tela.
+    const itensExportar = secoesOrdenadas
+      .flatMap((sec) => sec.itens.map((it) => ({ sec, it })))
+      .filter(({ it }) =>
+        LOJAS_LIMPEZA.some(
+          (lj) => (itensPorLojaECatalogo[lj]?.[it.id]?.quantidade_solicitada ?? 0) > 0,
+        ),
+      )
+      .sort((a, b) => a.it.item.localeCompare(b.it.item, 'pt-BR', { sensitivity: 'base' }))
+
+    for (const { sec, it } of itensExportar) {
+      const itensLojas = LOJAS_LIMPEZA.map((lj) => itensPorLojaECatalogo[lj]?.[it.id]).filter(
+        Boolean,
+      ) as LimpezaPedidoItem[]
+      const ciclo = cicloDoItem(itensLojas, (ip) => compradoEfetivo(ip.id, ip.comprado))
+
+      const linha: any[] = [
+        sec.fornecedor,
+        it.item,
+        it.categoria,
+        it.unidade || 'UN',
+        localCompraDoItem(it.id),
+      ]
+      for (const lj of LOJAS_LIMPEZA) {
+        const ip = itensPorLojaECatalogo[lj]?.[it.id]
+        const qtd = ip && ip.quantidade_solicitada > 0 ? ip.quantidade_solicitada : ''
+        linha.push(qtd)
       }
-      aoa.push([
-        `SUBTOTAL ${sec.fornecedor}`,
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        subtotalFornecedor,
-      ])
+      const totalItem = itensLojas.reduce((s, ip) => s + (ip.quantidade_solicitada || 0), 0)
+      linha.push(totalItem)
+      linha.push(ciclo)
+      linha.push(ciclo === 'Comprado' ? 'Sim' : 'Não')
+      aoa.push(linha)
     }
 
     const ws = XLSX.utils.aoa_to_sheet(aoa)
@@ -437,7 +438,7 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
     XLSX.writeFile(wb, nomeArquivo)
     toast({
       title: 'Planilha exportada',
-      description: `Arquivo ${nomeArquivo} gerado com sucesso.`,
+      description: `Arquivo ${nomeArquivo} gerado com sucesso (somente itens pedidos, ordenados por nome).`,
     })
   }
 
@@ -748,9 +749,11 @@ export const AbaPedidoMes: React.FC<AbaPedidoMesProps> = ({
                                   const alvo =
                                     itensSemLocal.length > 0 ? itensSemLocal[0] : itensLojas[0]
                                   const valorExibido =
-                                    locaisCompra[alvo.id] !== undefined
+                                    locaisCompraLocal[alvo.id] ??
+                                    ((locaisCompra[alvo.id] !== undefined
                                       ? locaisCompra[alvo.id]
-                                      : alvo.local_compra || ''
+                                      : alvo.local_compra) ||
+                                      '')
                                   return (
                                     <select
                                       value={valorExibido}

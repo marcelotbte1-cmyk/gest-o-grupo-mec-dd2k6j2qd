@@ -42,6 +42,11 @@ interface AbaPedidosSemanaProps {
   catalogo?: ComprasCatalogoItem[]
   carregando: boolean
   onRecarregar: () => void
+  /**
+   * Atualização LOCAL de um único item de pedido (sem recarregar a grade inteira).
+   * Usado no toggle Pendente→Comprado e no Local da Compra para não resetar o scroll.
+   */
+  onAtualizarItemPedido?: (itemId: string, patch: Partial<ComprasPedidoItem>) => void
 }
 
 /**
@@ -72,6 +77,7 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
   catalogo = [],
   carregando,
   onRecarregar,
+  onAtualizarItemPedido,
 }) => {
   const { toast } = useToast()
   const [busca, setBusca] = useState('')
@@ -289,7 +295,13 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
           novaSituacao === 'Entregue' ? 'Item marcado como Entregue' : 'Item voltou para Pendente',
         description: `O item agora está com status ${novaSituacao}.`,
       })
-      onRecarregar()
+      // Atualização LOCAL: só a linha clicada muda — sem recarregar a grade
+      // inteira (que reposicionava o scroll para o primeiro item).
+      onAtualizarItemPedido?.(itemPedido.id, {
+        situacao: novaSituacao,
+        quantidade_entregue: novaQtd,
+        data_entrega: novaSituacao === 'Entregue' ? new Date().toISOString().slice(0, 10) : '',
+      })
     } catch (err: any) {
       toast({
         title: 'Erro ao atualizar situação',
@@ -352,43 +364,51 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
     }
   }
 
-  // Exportação XLSX fiel ao layout consolidado
+  // Exportação XLSX fiel ao layout consolidado.
+  // Só entram linhas de itens PEDIDOS (quantidade > 0 em alguma loja) — nada de linha em branco.
+  // Sai ordenado por nome do produto e com a coluna Local da Compra.
   const handleExportarXlsx = () => {
     const dadosAoa: any[][] = []
+    // (linhas em branco entre seções NÃO são exportadas — exportação só com itens pedidos)
 
     // Título consolidado na linha 1
     dadosAoa.push([tituloTabela])
     dadosAoa.push([]) // Linha em branco
 
     // Cabeçalho de colunas
-    const cabecalho = ['CATEGORIA', 'ITEM / MATERIAL', 'UNIDADE']
+    const cabecalho = ['CATEGORIA', 'ITEM / MATERIAL', 'UNIDADE', 'LOCAL DA COMPRA']
     for (const lj of LOJAS_COMPRAS_PERMITIDAS) {
       cabecalho.push(`QTD ${lj}`)
       cabecalho.push(`SITUAÇÃO ${lj}`)
     }
     dadosAoa.push(cabecalho)
 
-    // Linhas agrupadas por categoria
-    for (const sec of secoesConsolidadas) {
-      // Linha de seção da categoria
-      dadosAoa.push([`>>> ${sec.categoria.toUpperCase()} <<<`])
+    // Itens pedidos (qtd > 0 em alguma loja), ordenados por nome do produto e
+    // já filtrados pelo Local da Compra selecionado na tela (secoesOrdenadas)
+    const itensPedidos = secoesOrdenadas
+      .flatMap((sec) => sec.itens.map((it) => ({ sec, it })))
+      .filter(({ it }) =>
+        LOJAS_COMPRAS_PERMITIDAS.some(
+          (lj) => (itensPorLojaECatalogo[lj]?.[it.id]?.quantidade_solicitada ?? 0) > 0,
+        ),
+      )
+      .sort((a, b) => a.it.item.localeCompare(b.it.item, 'pt-BR', { sensitivity: 'base' }))
 
-      for (const it of sec.itens) {
-        const linha: any[] = [sec.categoria, it.item, it.unidade || 'UN']
+    for (const { sec, it } of itensPedidos) {
+      const linha: any[] = [sec.categoria, it.item, it.unidade || 'UN', localCompraDoItem(it.id)]
 
-        for (const lj of LOJAS_COMPRAS_PERMITIDAS) {
-          const itemPed = itensPorLojaECatalogo[lj]?.[it.id]
-          if (itemPed && itemPed.quantidade_solicitada > 0) {
-            linha.push(itemPed.quantidade_solicitada)
-            linha.push(itemPed.situacao || 'Pendente')
-          } else {
-            linha.push('') // Célula em branco quando não pediu
-            linha.push('')
-          }
+      for (const lj of LOJAS_COMPRAS_PERMITIDAS) {
+        const itemPed = itensPorLojaECatalogo[lj]?.[it.id]
+        if (itemPed && itemPed.quantidade_solicitada > 0) {
+          linha.push(itemPed.quantidade_solicitada)
+          linha.push(itemPed.situacao || 'Pendente')
+        } else {
+          linha.push('') // Célula em branco quando não pediu
+          linha.push('')
         }
-
-        dadosAoa.push(linha)
       }
+
+      dadosAoa.push(linha)
     }
 
     const ws = XLSX.utils.aoa_to_sheet(dadosAoa)
@@ -400,7 +420,7 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
 
     toast({
       title: 'Planilha exportada',
-      description: `Arquivo ${nomeArquivo} gerado com sucesso.`,
+      description: `Arquivo ${nomeArquivo} gerado com sucesso (somente itens pedidos, ordenados por nome).`,
     })
   }
 
@@ -426,7 +446,8 @@ export const AbaPedidosSemana: React.FC<AbaPedidosSemanaProps> = ({
         title: 'Local da Compra salvo',
         description: `Item: ${itemPedido.expand?.catalogo_item_id?.item || 'item do pedido'}.`,
       })
-      onRecarregar()
+      // Atualização LOCAL: só a linha clicada muda (sem reset de scroll)
+      onAtualizarItemPedido?.(itemPedido.id, { local_compra: valorNovo })
     } catch (err: any) {
       toast({
         title: 'Erro ao salvar o Local da Compra',

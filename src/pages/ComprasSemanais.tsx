@@ -91,6 +91,45 @@ export const ComprasSemanais: React.FC = () => {
   >({})
   const [carregandoSemana, setCarregandoSemana] = useState(false)
 
+  // Atualização LOCAL de um item de pedido (toggle Comprado / Local da Compra):
+  // muda só a linha na grade, sem recarregar a competência e sem resetar o scroll.
+  const atualizarItemPedidoLocal = useCallback(
+    (itemId: string, patch: Partial<ComprasPedidoItem>) => {
+      setItensPorPedidoSemana((prev) => {
+        const copia: Record<string, ComprasPedidoItem[]> = {}
+        let mudou = false
+        for (const [pid, lista] of Object.entries(prev)) {
+          const novaLista = lista.map((it) => {
+            if (it.id !== itemId || mudou) return it
+            mudou = true
+            return { ...it, ...patch }
+          })
+          copia[pid] = novaLista
+        }
+        return mudou ? copia : prev
+      })
+      setItensPedidoAtual((prev) =>
+        prev.some((it) => it.id === itemId)
+          ? prev.map((it) => (it.id === itemId ? { ...it, ...patch } : it))
+          : prev,
+      )
+      setItensHistorico((prev) => {
+        let mudou = false
+        const copia: Record<string, ComprasPedidoItem[]> = {}
+        for (const [pid, lista] of Object.entries(prev)) {
+          if (lista.some((it) => it.id === itemId)) {
+            mudou = true
+            copia[pid] = lista.map((it) => (it.id === itemId ? { ...it, ...patch } : it))
+          } else {
+            copia[pid] = lista
+          }
+        }
+        return mudou ? copia : prev
+      })
+    },
+    [],
+  )
+
   // Dados do Histórico (Aba Histórico)
   const [pedidosHistorico, setPedidosHistorico] = useState<ComprasPedido[]>([])
   const [itensHistorico, setItensHistorico] = useState<Record<string, ComprasPedidoItem[]>>({})
@@ -428,6 +467,7 @@ export const ComprasSemanais: React.FC = () => {
             recarregarSemana()
             recarregarCatalogo()
           }}
+          onAtualizarItemPedido={atualizarItemPedidoLocal}
         />
       )}
 
