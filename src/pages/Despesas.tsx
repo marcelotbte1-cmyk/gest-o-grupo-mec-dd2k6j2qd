@@ -188,13 +188,16 @@ export const Despesas: React.FC = () => {
     return filtrosIniciaisSalvos?.lojaSelecionadaId || 'todas'
   })
 
-  // Seleção múltipla de competências — padrão: TODOS os meses selecionados
-  const [competenciasSelecionadas, setCompetenciasSelecionadas] = useState<string[]>(() => {
-    if (Array.isArray(filtrosIniciaisSalvos?.competenciasSelecionadas)) {
-      return filtrosIniciaisSalvos.competenciasSelecionadas
-    }
-    return gerarMesesDisponiveisDesde2026().map((m) => m.chave)
-  })
+  // FASE 1 (carregamento por competência única): ao abrir, carrega APENAS a competência
+  // do mês vigente (todas as lojas que o usuário acessa). Ignora a seleção persistida —
+  // trocar de mês no seletor do topo recarrega somente aquele mês (1 mês por consulta).
+  const competenciaVigente = (() => {
+    const hojeComp = new Date().toISOString().slice(0, 7)
+    return hojeComp >= '2026-01' ? hojeComp : '2026-01'
+  })()
+  const [competenciasSelecionadas, setCompetenciasSelecionadas] = useState<string[]>([
+    competenciaVigente,
+  ])
 
   // Competência primária ativa (usada como referência para novos lançamentos e compatibilidade)
   const competenciaPrimaria = useMemo(() => {
