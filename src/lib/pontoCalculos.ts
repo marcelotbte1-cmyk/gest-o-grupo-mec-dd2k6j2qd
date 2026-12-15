@@ -982,6 +982,14 @@ export function recalcularEValidarGrade(
     }
   }
 
+  // ALERTA 5x2: avisos das regras semanais da escala (2 folgas obrigatórias na
+  // semana seg–dom, máx. 5 dias diretos, domingo sim/domingo não para mulheres)
+  // só quando a folha está na escala 5x2 — vazia nas demais escalas.
+  const alertaFolgas5x2 =
+    escala === '5x2'
+      ? validarRegrasSemanais5x2(atualizados, sexoColaborador).map((a) => a.mensagem)
+      : []
+
   return {
     lancamentosAtualizados: atualizados,
     saldoNormalMinutos,
