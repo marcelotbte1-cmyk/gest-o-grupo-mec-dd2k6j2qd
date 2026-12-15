@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T23:23:35.274Z",
+  "generatedAt": "2026-12-15T22:04:20.263Z",
   "collections": [
     {
       "name": "users",
@@ -258,6 +258,12 @@
         },
         {
           "name": "ponto_jornada_440",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "escala_5x2",
           "type": "bool",
           "required": false,
           "system": false
@@ -2617,6 +2623,13 @@
           "type": "bool",
           "required": false,
           "system": false
+        },
+        {
+          "name": "sexo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["Masculino", "Feminino", "Outro"]
         }
       ],
       "indexes": [

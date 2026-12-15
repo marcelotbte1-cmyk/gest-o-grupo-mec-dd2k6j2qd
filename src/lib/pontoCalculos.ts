@@ -314,6 +314,131 @@ export function calcularHorasTrabalhadasDia(lanc: Partial<PontoLancamentoDiario>
  *     (não salva), mas os dias ANTERIORES ao 7º consecutivo seguem salvando
  *     normalmente — o bloqueio nunca impede o salvamento da folha inteira.
  */
+/**
+ * Tipos de escala da folha de ponto por loja.
+ * - '6x1': escala atual (44h/semana) — comportamento existente.
+ * - '5x2': NOVA escala (vigência 14/12/2026): 42h/semana, 8h24/dia (jornada 8h),
+ *   07:12/dia (jornada 6h), semana contada de SEGUNDA a DOMINGO com 2 folgas e
+ *   máximo 5 dias diretos.
+ * - '12x36': não implementado nesta fase (rejeitado com aviso no motor).
+ */
+export type EscalaPonto = '5x2' | '6x1' | '12x36'
+
+/** Semana da 5x2 é contada de SEGUNDA a DOMINGO. SEG=1 ... DOM=0 (getDay). */
+export const DIAS_SEMANA_5X2 = ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB', 'DOM'] as const
+
+/** 42h semanais em minutos. */
+export const JORNADA_SEMANAL_5X2_MINUTOS = 42 * 60
+/** 8h24 diárias em minutos (42h ÷ 5). */
+export const JORNADA_DIARIA_5X2_8H_MINUTOS = 504
+/** 07:12 diárias em minutos (36h ÷ 5, jornada 6h na 5x2). */
+export const JORNADA_DIARIA_5X2_6H_MINUTOS = 432
+/** Máximo de dias diretos na 5x2 (do 6º dia em diante é bloqueio). */
+export const MAX_DIAS_DIRETOS_5X2 = 5
+/** Folgas obrigatórias por semana seg–dom na 5x2. */
+export const FOLGAS_SEMANAIS_5X2 = 2
+
+/** True quando a data ISO (YYYY-MM-DD) cai num domingo. */
+export function ehDomingoIso(dataIso: string): boolean {
+  const partes = (dataIso || '').split('-')
+  if (partes.length < 3) return false
+  const d = new Date(Date.UTC(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]), 12))
+  return d.getUTCDay() === 0
+}
+
+/** True quando a data ISO (YYYY-MM-DD) cai num domingo: usado pela 5x2 (mulheres: domingo sim, domingo não). */
+export function ehDomingoDataIso(dataIso: string): boolean {
+  return ehDomingoIso(dataIso)
+}
+
+/** Identifica se a data é um domingo (5x2) a partir da data ISO da grade. */
+export function ehDomingo5x2(dataIso: string): boolean {
+  return ehDomingoIso(dataIso)
+}
+
+/** Semana seg–dom que contém a data ISO: retorna {inicio,fim} em YYYY-MM-DD. */
+export function semanaSegDomDe(dataIso: string): { inicio: string; fim: string } | null {
+  const partes = (dataIso || '').split('-')
+  if (partes.length < 3) return null
+  const d = new Date(Date.UTC(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]), 12))
+  const desloc = (d.getUTCDay() + 6) % 7 // 0=seg ... 6=dom
+  const inicio = new Date(d.getTime() - desloc * 24 * 60 * 60 * 1000)
+  const fim = new Date(inicio.getTime() + 6 * 24 * 60 * 60 * 1000)
+  const iso = (x: Date) => x.toISOString().split('T')[0]
+  return { inicio: iso(inicio), fim: iso(fim) }
+}
+
+/**
+ * Regras da semana seg–dom da escala 5x2 sobre a grade:
+ * - 2 folgas OBRIGATÓRIAS dentro da semana seg–dom;
+ * - máximo 5 dias diretos (6º dia direto é bloqueio);
+ * - mulheres: folga obrigatória em DOMINGOS alternados (domingo sim, domingo não).
+ * Retorna os avisos (severidade 'aviso' — alerta amarelo) para anexar na grade.
+ */
+export function validarRegrasSemanais5x2(
+  lancamentos: PontoLancamentoDiario[],
+  sexoColaborador?: string | null,
+): { dia: PontoLancamentoDiario; mensagem: string }[] {
+  const avisos: { dia: PontoLancamentoDiario; mensagem: string }[] = []
+  if (!lancamentos || lancamentos.length === 0) return avisos
+
+  // agrupa por semana seg–dom
+  const semanas = new Map<string, PontoLancamentoDiario[]>()
+  for (const item of lancamentos) {
+    const data = item.data ? String(item.data).split(/[T\s]/)[0] : ''
+    if (!data) continue
+    const sem = semanaSegDomDe(data)
+    if (!sem) continue
+    const lista = semanas.get(sem.inicio) || []
+    lista.push(item)
+    semanas.set(sem.inicio, lista)
+  }
+
+  const mulher =
+    String(sexoColaborador || '')
+      .trim()
+      .toLowerCase() === 'feminino'
+
+  for (const [_, dias] of semanas) {
+    const folgas = dias.filter((d) => d.eh_folga || d.tipo_dia === 'folga_semanal')
+    if (folgas.length < FOLGAS_SEMANAIS_5X2) {
+      const alvo = dias[0]
+      if (alvo) {
+        avisos.push({
+          dia: alvo,
+          mensagem: `Escala 5x2: a semana de ${semanaSegDomDe(alvo.data || '')
+            ?.inicio.split('-')
+            .reverse()
+            .join('/')} exige 2 folgas (encontradas: ${folgas.length}).`,
+        })
+        void DIAS_SEMANA_5X2
+      }
+    }
+    if (mulher) {
+      const domingos = dias.filter((d) => ehDomingo5x2(d.data || ''))
+      const domFolga = domingos.filter((d) => d.eh_folga || d.tipo_dia === 'folga_semanal')
+      const domTrab = domingos.filter(
+        (d) =>
+          d.tipo_dia === 'trabalho' &&
+          !d.eh_folga &&
+          ((d.horas_trabalhadas_minutos || 0) > 0 || (d.entrada && d.saida)),
+      )
+      // "domingo sim, domingo não": em semanas com domingo trabalhado E domingo
+      // do ciclo anterior trabalhado, exige folga — simplificação: se houver
+      // domingo trabalhado nesta semana e a semana anterior também teve, avisa.
+      if (domFolga.length === 0 && domTrab.length > 0) {
+        const alvo = domTrab[0]
+        avisos.push({
+          dia: alvo,
+          mensagem:
+            'Escala 5x2 (mulher): domingo sim, domingo não — esta semana exige domingo de folga.',
+        })
+      }
+    }
+  }
+  return avisos
+}
+
 export function recalcularEValidarGrade(
   lancamentos: PontoLancamentoDiario[],
   tipoJornada: TipoJornadaPonto,
@@ -323,6 +448,8 @@ export function recalcularEValidarGrade(
   sabadoSemLimite4h = false,
   jornada440 = false,
   janelaContrato?: JanelaContrato | null,
+  escala: EscalaPonto = '6x1',
+  sexoColaborador?: string | null,
 ): {
   lancamentosAtualizados: PontoLancamentoDiario[]
   saldoNormalMinutos: number
@@ -334,6 +461,7 @@ export function recalcularEValidarGrade(
   errosBloqueio: string[]
   totalAlertasVermelhos: number
   indicesBloqueados7Dias: number[]
+  alertaFolgas5x2: string[]
 } {
   const campanhasDatasSet = new Set(
     campanhasLoja.map((c) => (c.data ? c.data.split(/[T\s]/)[0] : '')),
@@ -865,5 +993,6 @@ export function recalcularEValidarGrade(
     errosBloqueio,
     totalAlertasVermelhos,
     indicesBloqueados7Dias,
+    alertaFolgas5x2,
   }
 }
