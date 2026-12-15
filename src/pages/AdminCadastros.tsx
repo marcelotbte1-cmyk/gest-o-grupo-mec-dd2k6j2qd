@@ -87,6 +87,8 @@ export const AdminCadastros: React.FC = () => {
   // Modal de Horário de Loja
   const [modalHorarioAberto, setModalHorarioAberto] = useState(false)
   const [horarioEditando, setHorarioEditando] = useState<Partial<PontoLojaHorario> | null>(null)
+  const [escala5x2Horario, setEscala5x2Horario] = useState(false)
+  const [salvandoHorario, setSalvandoHorario] = useState(false)
 
   // Modal de Campanhas
   const [modalCampanhaAberto, setModalCampanhaAberto] = useState(false)
@@ -727,6 +729,7 @@ export const AdminCadastros: React.FC = () => {
                     <th className="p-3">Loja</th>
                     <th className="p-3">Tipo</th>
                     <th className="p-3 text-center">Escala Padrão</th>
+                    <th className="p-3 text-center">Escala Folha</th>
                     <th className="p-3">Segunda a Sábado</th>
                     <th className="p-3">Domingo / Feriado</th>
                     <th className="p-3">Horário Especial</th>
@@ -758,6 +761,24 @@ export const AdminCadastros: React.FC = () => {
                             {h.escala_tipo}
                           </Badge>
                         </td>
+                        <td className="p-3 text-center">
+                          {(() => {
+                            const lojaDaLinha = lojas.find((lj) => lj.id === h.loja_id)
+                            const em5x2 = lojaDaLinha?.escala_5x2 === true
+                            return (
+                              <Badge
+                                variant="outline"
+                                className={`text-[10px] font-semibold ${
+                                  em5x2
+                                    ? 'border-emerald-300 text-emerald-700 bg-emerald-50'
+                                    : 'border-slate-300 text-slate-600 bg-slate-50'
+                                }`}
+                              >
+                                {em5x2 ? '5x2' : '6x1'}
+                              </Badge>
+                            )
+                          })()}
+                        </td>
                         <td className="p-3 font-mono text-slate-800">
                           {h.abre_seg_sab ? `${h.abre_seg_sab} - ${h.fecha_seg_sab}` : '-'}
                         </td>
@@ -786,6 +807,9 @@ export const AdminCadastros: React.FC = () => {
                             className="h-7 w-7 p-0 text-slate-600 hover:text-amber-700"
                             onClick={() => {
                               setHorarioEditando(h)
+                              setEscala5x2Horario(
+                                lojas.find((lj) => lj.id === h.loja_id)?.escala_5x2 === true,
+                              )
                               setModalHorarioAberto(true)
                             }}
                           >
@@ -1154,11 +1178,24 @@ export const AdminCadastros: React.FC = () => {
                 return
               }
               try {
+                setSalvandoHorario(true)
                 const salvo = await salvarHorarioLoja({
                   ...horarioEditando,
                   loja_id: horarioEditando.loja_id,
                   escala_tipo: horarioEditando.escala_tipo,
                 })
+                // Escala da folha de ponto (5x2/6x1) mora em lojas.escala_5x2,
+                // separada da escala de funcionamento (escala_tipo) e dos horários.
+                const lojaAtualizada = await pb
+                  .collection('lojas')
+                  .update<Loja>(horarioEditando.loja_id, { escala_5x2: escala5x2Horario })
+                setLojas((prev) =>
+                  prev.map((item) =>
+                    item.id === lojaAtualizada.id
+                      ? { ...item, escala_5x2: escala5x2Horario }
+                      : item,
+                  ),
+                )
                 setHorariosLojas((prev) =>
                   prev.map((item) => (item.id === salvo.id ? salvo : item)),
                 )
@@ -1166,6 +1203,8 @@ export const AdminCadastros: React.FC = () => {
                 setModalHorarioAberto(false)
               } catch (err: any) {
                 sonnerToast.error(err.message || 'Erro ao salvar horário da loja.')
+              } finally {
+                setSalvandoHorario(false)
               }
             }}
           >
@@ -1288,6 +1327,23 @@ export const AdminCadastros: React.FC = () => {
                   }
                 />
               </div>
+
+              <div className="flex items-center justify-between border rounded p-2.5 bg-slate-50">
+                <div className="space-y-0.5">
+                  <span className="text-xs font-semibold text-slate-800">
+                    Escala 5x2 (42h/semana, 8h24/dia)
+                  </span>
+                  <p className="text-[10px] text-slate-500">
+                    Escala da folha de ponto: 2 folgas por semana (seg–dom), máx. 5 dias diretos.
+                    Não altera a escala de funcionamento nem os horários. Desmarcado = 6x1.
+                  </p>
+                </div>
+                <Switch
+                  checked={escala5x2Horario}
+                  onCheckedChange={setEscala5x2Horario}
+                  aria-label="Escala 5x2 (42h/semana, 8h24/dia)"
+                />
+              </div>
             </div>
 
             <DialogFooter>
@@ -1303,9 +1359,10 @@ export const AdminCadastros: React.FC = () => {
               <Button
                 type="submit"
                 size="sm"
+                disabled={salvandoHorario}
                 className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
               >
-                Salvar Horário
+                {salvandoHorario ? 'Salvando...' : 'Salvar Horário'}
               </Button>
             </DialogFooter>
           </form>
@@ -1517,6 +1574,7 @@ export const AdminCadastros: React.FC = () => {
                 const dadosAtualizar = {
                   nome: lojaEditando.nome,
                   gerente: lojaEditando.gerente,
+                  escala_5x2: lojaEditando.escala_5x2 === true,
                   email_envio_metas: (lojaEditando.email_envio_metas || '').trim(),
                   whatsapp_envio_metas: whatsappLimpo,
                 }
@@ -1626,6 +1684,25 @@ export const AdminCadastros: React.FC = () => {
                   Números separados por vírgula, com DDD (ex. 12988880330, 12999887766). Aceita
                   gerente e supervisor.
                 </p>
+              </div>
+
+              <div className="flex items-center justify-between border rounded p-2.5 bg-slate-50">
+                <div className="space-y-0.5">
+                  <span className="text-xs font-semibold text-slate-800">
+                    Escala 5x2 (42h/semana, 8h24/dia)
+                  </span>
+                  <p className="text-[10px] text-slate-500">
+                    Escala da folha de ponto: 2 folgas por semana (seg–dom), máx. 5 dias diretos.
+                    Não altera a escala de funcionamento nem os horários. Desmarcado = 6x1.
+                  </p>
+                </div>
+                <Switch
+                  checked={lojaEditando?.escala_5x2 === true}
+                  onCheckedChange={(checked) =>
+                    setLojaEditando((prev) => (prev ? { ...prev, escala_5x2: checked } : null))
+                  }
+                  aria-label="Escala 5x2 (42h/semana, 8h24/dia)"
+                />
               </div>
             </div>
 

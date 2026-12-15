@@ -55,6 +55,7 @@ export interface Loja {
   modulo_telemetria?: boolean
   token_admissao?: string
   apelidos?: string[]
+  escala_5x2?: boolean
   email_envio_metas?: string
   whatsapp_envio_metas?: string
   expand?: {
