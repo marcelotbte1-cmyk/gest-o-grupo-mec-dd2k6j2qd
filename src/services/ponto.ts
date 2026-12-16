@@ -219,9 +219,17 @@ export async function salvarHorarioLoja(
 ): Promise<PontoLojaHorario> {
   const existente = await obterHorarioLoja(dados.loja_id)
   if (existente?.id) {
-    return await pb.collection('ponto_loja_horarios').update<PontoLojaHorario>(existente.id, dados)
+    // expand garantido no retorno: a grade substitui a linha pelo registro salvo
+    // e depende de expand.loja_id para exibir código/nome da loja
+    return await pb
+      .collection('ponto_loja_horarios')
+      .update<PontoLojaHorario>(existente.id, dados, {
+        expand: 'loja_id',
+      })
   }
-  return await pb.collection('ponto_loja_horarios').create<PontoLojaHorario>(dados)
+  return await pb
+    .collection('ponto_loja_horarios')
+    .create<PontoLojaHorario>(dados, { expand: 'loja_id' })
 }
 
 /**
