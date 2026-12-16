@@ -120,13 +120,211 @@ import {
 } from '@/lib/pontoDiaFuturoFerias'
 import { ResumoContabilidadeFolha } from '@/components/ponto/ResumoContabilidadeFolha'
 
-/** Imprime sem nome de arquivo no cabeçalho: zera document.title e restaura depois. */
-export function imprimirSemTituloArquivo(): void {
-  const tituloAnterior = document.title
-  if (tituloAnterior) document.title = ''
+=======
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+=======
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+  if (txt === '') return 0
+  const m = /^([+-]?)(\d{1,4}):([0-5]\d)$/.exec(txt)
+  if (!m) return null
+  const minutos = Number.parseInt(m[2], 10) * 60 + Number.parseInt(m[3], 10)
+  return m[1] === '-' ? -minutos : minutos
+}
+
+export function FolhaPontoGrade() {
+=======
 /** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
 function hhmmComSinalParaMinutos(valor: string): number | null {
   const txt = (valor || '').trim().replace(/\s+/g, '')
+  if (txt === '') return 0
+  const m = /^([+-]?)(\d{1,4}):([0-5]\d)$/.exec(txt)
+  if (!m) return null
+  const minutos = Number.parseInt(m[2], 10) * 60 + Number.parseInt(m[3], 10)
+  return m[1] === '-' ? -minutos : minutos
+}
+
+export function FolhaPontoGrade() {  window.addEventListener('afterprint', restaurar)
+  window.print()
+  setTimeout(restaurar, 1000)
+}
+=======
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+=======
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+=======
+=======
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+=======
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+  if (txt === '') return 0
+  const m = /^([+-]?)(\d{1,4}):([0-5]\d)$/.exec(txt)
+  if (!m) return null
+  const minutos = Number.parseInt(m[2], 10) * 60 + Number.parseInt(m[3], 10)
+  return m[1] === '-' ? -minutos : minutos
+}
+
+export function FolhaPontoGrade() {
+  const { id } = useParams<{ id: string }>()
+=======
+  const restaurar = () => {
+    document.title = tituloAnterior
+    window.removeEventListener('afterprint', restaurar)
+  }
+  window.addEventListener('afterprint', restaurar)
+  window.print()
+  setTimeout(restaurar, 1000)
+}
+
+/**
+ * Formata data/hora em pt-BR de forma SEGURA: valor vazio, inexistente ou
+ * inválido (ex.: new Date('') → Invalid Date) exibe 'Data não registrada'
+ * em vez de estourar RangeError 'Invalid time value' e derrubar a tela.
+ */
+function formatarDataHoraSegura(valor: string | null | undefined): string {
+  if (!valor || typeof valor !== 'string' || valor.trim() === '') return 'Data não registrada'
+  try {
+    const d = new Date(valor.trim())
+    if (isNaN(d.getTime())) return 'Data não registrada'
+    return d.toLocaleString('pt-BR')
+  } catch (_) {
+    return 'Data não registrada'
+  }
+}
+
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+  if (txt === '') return 0
+  const m = /^([+-]?)(\d{1,4}):([0-5]\d)$/.exec(txt)
+  if (!m) return null
+  const minutos = Number.parseInt(m[2], 10) * 60 + Number.parseInt(m[3], 10)
+  return m[1] === '-' ? -minutos : minutos
+}
+
+export function FolhaPontoGrade() {
+  const { id } = useParams<{ id: string }>()
+=======
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+=======
+=======
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+=======
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+  if (txt === '') return 0
+  const m = /^([+-]?)(\d{1,4}):([0-5]\d)$/.exec(txt)
+  if (!m) return null
+  const minutos = Number.parseInt(m[2], 10) * 60 + Number.parseInt(m[3], 10)
+  return m[1] === '-' ? -minutos : minutos
+}
+
+export function FolhaPontoGrade() {
+=======
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+  if (txt === '') return 0
+  const m = /^([+-]?)(\d{1,4}):([0-5]\d)$/.exec(txt)
+  if (!m) return null
+  const minutos = Number.parseInt(m[2], 10) * 60 + Number.parseInt(m[3], 10)
+  return m[1] === '-' ? -minutos : minutos
+}
+
+export function FolhaPontoGrade() {  window.addEventListener('afterprint', restaurar)
+  window.print()
+  setTimeout(restaurar, 1000)
+}
+=======
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+=======
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+=======
+=======
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+=======
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+  if (txt === '') return 0
+  const m = /^([+-]?)(\d{1,4}):([0-5]\d)$/.exec(txt)
+  if (!m) return null
+  const minutos = Number.parseInt(m[2], 10) * 60 + Number.parseInt(m[3], 10)
+  return m[1] === '-' ? -minutos : minutos
+}
+
+export function FolhaPontoGrade() {
+=======
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+  if (txt === '') return 0
+  const m = /^([+-]?)(\d{1,4}):([0-5]\d)$/.exec(txt)
+  if (!m) return null
+  const minutos = Number.parseInt(m[2], 10) * 60 + Number.parseInt(m[3], 10)
+  return m[1] === '-' ? -minutos : minutos
+}
+
+export function FolhaPontoGrade() {  window.addEventListener('afterprint', restaurar)
+  window.print()
+  setTimeout(restaurar, 1000)
+}
+
+/**
+ * Formata data/hora em pt-BR de forma SEGURA: valor vazio, inexistente ou
+ * inválido (ex.: new Date('') → Invalid Date) exibe 'Data não registrada'
+ * em vez de estourar RangeError 'Invalid time value' e derrubar a tela.
+ */
+function formatarDataHoraSegura(valor: string | null | undefined): string {
+  if (!valor || typeof valor !== 'string' || valor.trim() === '') return 'Data não registrada'
+  try {
+    const d = new Date(valor.trim().replace(' ', 'T'))
+    if (isNaN(d.getTime())) return 'Data não registrada'
+    return d.toLocaleString('pt-BR')
+  } catch (_) {
+    return 'Data não registrada'
+  }
+}
+
+=======
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+=======
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+=======
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+=======
+=======
+/** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
+function hhmmComSinalParaMinutos(valor: string): number | null {
+=======
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+  if (txt === '') return 0
+  const m = /^([+-]?)(\d{1,4}):([0-5]\d)$/.exec(txt)
+  if (!m) return null
+  const minutos = Number.parseInt(m[2], 10) * 60 + Number.parseInt(m[3], 10)
+  return m[1] === '-' ? -minutos : minutos
+}
+
+export function FolhaPontoGrade() {
+  const { id } = useParams<{ id: string }>()
+=======
 =======
 =======
 /** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
