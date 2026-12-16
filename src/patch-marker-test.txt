@@ -1,0 +1,10 @@
+linha A
+=======
+=======
+fragmento duplicado
+function hhmmComSinalParaMinutos(valor: string): number | null {
+  const txt = (valor || '').trim().replace(/\s+/g, '')
+=======
+=======
+outro fragmento
+fim do lixo

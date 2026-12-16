@@ -198,7 +198,7 @@ export function FolhaPontoGrade() {
 function formatarDataHoraSegura(valor: string | null | undefined): string {
   if (!valor || typeof valor !== 'string' || valor.trim() === '') return 'Data não registrada'
   try {
-    const d = new Date(valor.trim().replace(' ', 'T'))
+    const d = new Date(valor.trim())
     if (isNaN(d.getTime())) return 'Data não registrada'
     return d.toLocaleString('pt-BR')
   } catch (_) {
@@ -600,7 +600,7 @@ export function FolhaPontoGrade() {
       `${folha.competencia_ano}-${String(folha.competencia_mes).padStart(2, '0')}`,
     )
     if (!textoFim) return true
-    const fim = new Date(textoFim.replace(' ', 'T'))
+    const fim = new Date(textoFim)
     if (isNaN(fim.getTime())) return true
     return agoraRef.current.getTime() <= fim.getTime()
   }, [folha, papelFolha, tickTranque])
@@ -3610,10 +3610,10 @@ export function FolhaPontoGrade() {
               Fechado em:{' '}
               <strong>
                 {folha.dados_fechamento?.fechado_em || folha.fechado_em
-                  ? new Date(
-                      folha.dados_fechamento?.fechado_em || folha.fechado_em || '',
-                    ).toLocaleString('pt-BR')
-                  : 'Data não registrada'}
+                  ? formatarDataHoraSegura(
+                    folha.dados_fechamento?.fechado_em || folha.fechado_em,
+                  )
+                : 'Data não registrada'}
               </strong>{' '}
               • Decisão registrada por:{' '}
               <strong>
@@ -3768,7 +3768,7 @@ export function FolhaPontoGrade() {
                     </div>
                     <div className="text-[9px] print:text-[7.5px] text-slate-500">
                       Assinado em:{' '}
-                      {new Date(folha.assinatura_funcionario_em || '').toLocaleString('pt-BR')} •
+                      {formatarDataHoraSegura(folha.assinatura_funcionario_em)} •
                       IP: {folha.assinatura_funcionario_ip || 'Auditado'}
                     </div>
                     <div className="text-[8.5px] text-emerald-800 font-semibold pt-0.5">
@@ -3884,7 +3884,7 @@ export function FolhaPontoGrade() {
                     </div>
                     <div className="text-[9px] print:text-[7.5px] text-slate-500">
                       Assinado em:{' '}
-                      {new Date(folha.assinatura_gerente_em || '').toLocaleString('pt-BR')} • IP:{' '}
+                      {formatarDataHoraSegura(folha.assinatura_gerente_em)} • IP:{' '}
                       {folha.assinatura_gerente_ip || 'Auditado'}
                     </div>
                     <div className="text-[8.5px] text-emerald-800 font-semibold pt-0.5">
