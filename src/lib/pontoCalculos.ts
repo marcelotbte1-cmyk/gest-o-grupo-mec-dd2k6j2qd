@@ -315,12 +315,14 @@ export function calcularHorasTrabalhadasDia(lanc: Partial<PontoLancamentoDiario>
  *     normalmente — o bloqueio nunca impede o salvamento da folha inteira.
  */
 /**
- * Tipos de escala da folha de ponto por loja.
- * - '6x1': escala atual (44h/semana) — comportamento existente.
- * - '5x2': NOVA escala (vigência 14/12/2026): 42h/semana, 8h24/dia (jornada 8h),
- *   07:12/dia (jornada 6h), semana contada de SEGUNDA a DOMINGO com 2 folgas e
- *   máximo 5 dias diretos.
- * - '12x36': não implementado nesta fase (rejeitado com aviso no motor).
+ * Tipos de escala da folha de ponto por loja (vigência 14/12/2026).
+ * - '5x2': 42h/semana, 8h24/dia (jornada 8h), 07:12/dia (jornada 6h), semana
+ *   contada de SEGUNDA a DOMINGO com 2 folgas e máximo 5 dias diretos.
+ * - '12x36': jornada de 12h com folga no dia seguinte (3 dias numa semana, 4 na
+ *   outra; janela de 2 semanas = 84h, média 42h semanais). Domingo e feriado são
+ *   DIA COMUM — sem hora extra 100% nem folga compensatória, mesmo em loja de rua.
+ * - '6x1': DEIXOU DE EXISTIR como opção de escala da folha — mantido apenas como
+ *   valor legado em chamadas antigas e SEMPRE tratado como '12x36'.
  */
 export type EscalaPonto = '5x2' | '6x1' | '12x36'
 
@@ -337,6 +339,23 @@ export const JORNADA_DIARIA_5X2_6H_MINUTOS = 432
 export const MAX_DIAS_DIRETOS_5X2 = 5
 /** Folgas obrigatórias por semana seg–dom na 5x2. */
 export const FOLGAS_SEMANAIS_5X2 = 2
+
+/** Jornada diária cheia da 12/36: 12h (720 min). */
+export const JORNADA_DIARIA_12X36_MINUTOS = 12 * 60
+/** Janela de contagem da 12/36: 2 semanas (14 dias) = 84h (7 jornadas de 12h). */
+export const JANELA_12X36_DIAS = 14
+export const JANELA_12X36_TOTAL_MINUTOS = 84 * 60
+/** Almoço da 12/36: mínimo 1h (CLT) e máximo 2h. */
+export const ALMOCO_MAX_12X36_MINUTOS = 2 * 60
+
+/**
+ * Normaliza a escala da folha: '6x1' (legado — a escala deixou de existir em
+ * 14/12/2026) e valores vazios/ausentes viram '12x36' (padrão das lojas sem
+ * escala marcada). Somente '5x2' permanece distinto.
+ */
+export function normalizarEscalaPonto(escala?: string | null): '5x2' | '12x36' {
+  return escala === '5x2' ? '5x2' : '12x36'
+}
 
 /** True quando a data ISO (YYYY-MM-DD) cai num domingo. */
 export function ehDomingoIso(dataIso: string): boolean {
@@ -439,6 +458,66 @@ export function validarRegrasSemanais5x2(
   return avisos
 }
 
+/**
+ * Valida as janelas de 2 semanas da escala 12/36 sobre a grade mensal.
+ * Cada janela completa de 14 dias (alinhada ao início da semana seg–dom da
+ * grade) deve ter 7 jornadas de 12h marcadas (84h: 3 numa semana e 4 na outra).
+ * Retorna apenas AVISOS (não bloqueiam salvamento) para anexar à grade.
+ */
+export function validarJanela14Dias12x36(lancamentos: PontoLancamentoDiario[]): string[] {
+  const alertas: string[] = []
+  if (!lancamentos || lancamentos.length === 0) return alertas
+
+  const datas = lancamentos
+    .map((l) => (l.data ? String(l.data).split(/[T\s]/)[0] : ''))
+    .filter(Boolean)
+  if (datas.length === 0) return alertas
+
+  const porData = new Map<string, PontoLancamentoDiario[]>()
+  for (const item of lancamentos) {
+    const data = item.data ? String(item.data).split(/[T\s]/)[0] : ''
+    if (!data) continue
+    const lista = porData.get(data) || []
+    lista.push(item)
+    porData.set(data, lista)
+  }
+  datas.sort()
+  const primeiraSemana = semanaSegDomDe(datas[0])
+  if (!primeiraSemana) return alertas
+
+  const msDia = 24 * 60 * 60 * 1000
+  const iso = (d: Date) => d.toISOString().split('T')[0]
+  const inicioJanela = new Date(`${primeiraSemana.inicio}T12:00:00Z`).getTime()
+  const fimGrade = new Date(`${datas[datas.length - 1]}T12:00:00Z`).getTime()
+
+  for (let t = inicioJanela; t <= fimGrade; t += JANELA_12X36_DIAS * msDia) {
+    const iniIso = iso(new Date(t))
+    const fimIso = iso(new Date(t + (JANELA_12X36_DIAS - 1) * msDia))
+    // só avalia janelas COMPLETAS dentro da grade (bordas cortadas não avisam)
+    if (!porData.has(iniIso) || !porData.has(fimIso)) continue
+
+    let diasTrabalho = 0
+    for (let d = 0; d < JANELA_12X36_DIAS; d++) {
+      const dias = porData.get(iso(new Date(t + d * msDia))) || []
+      for (const item of dias) {
+        const marcadoTrabalho =
+          item.tipo_dia === 'trabalho' &&
+          !item.eh_folga &&
+          ((item.entrada && item.saida) ||
+            (item.horas_trabalhadas_minutos || 0) > 0 ||
+            (item.jornada_prevista_minutos || 0) > 0)
+        if (marcadoTrabalho) diasTrabalho++
+      }
+    }
+    if (diasTrabalho !== JANELA_12X36_DIAS / 2) {
+      alertas.push(
+        `Escala 12/36: a janela de 2 semanas de ${iniIso.split('-').reverse().join('/')} a ${fimIso.split('-').reverse().join('/')} tem ${diasTrabalho} dia(s) de trabalho marcados (esperado 7 = 84h: 3 jornadas numa semana e 4 na outra).`,
+      )
+    }
+  }
+  return alertas
+}
+
 export function recalcularEValidarGrade(
   lancamentos: PontoLancamentoDiario[],
   tipoJornada: TipoJornadaPonto,
@@ -462,7 +541,9 @@ export function recalcularEValidarGrade(
   totalAlertasVermelhos: number
   indicesBloqueados7Dias: number[]
   alertaFolgas5x2: string[]
+  alertasEscala: string[]
 } {
+  const escalaEfetiva = normalizarEscalaPonto(escala)
   const campanhasDatasSet = new Set(
     campanhasLoja.map((c) => (c.data ? c.data.split(/[T\s]/)[0] : '')),
   )
@@ -535,23 +616,33 @@ export function recalcularEValidarGrade(
     }
 
     // Determinar banco_tipo padrão para o dia
+    // ESCALA 12/36: domingo e feriado são DIA COMUM — trabalho neles NÃO gera
+    // hora extra 100% nem folga compensatória (banco normal sempre), também em
+    // loja de rua (premissa 12/36 nº 4 vence as regras de rua do 5x2).
     let bancoTipo: 'normal' | 'feriado' = 'normal'
-    if (isLojaShopping) {
+    if (escalaEfetiva === '12x36') {
+      bancoTipo = 'normal'
+    } else if (isLojaShopping) {
       bancoTipo = ehFeriado ? 'feriado' : 'normal'
     } else {
       bancoTipo = ehDomingoOuFeriado ? 'feriado' : 'normal'
     }
     clone.banco_tipo = bancoTipo
 
-    // Jornada prevista padrão caso fosse dia trabalhado comum
-    const previstaPadrao = obterJornadaDiariaPrevistaMinutos(
-      tipoJornada,
-      clone.dia_semana,
-      isLojaShopping,
-      false,
-      sabadoSemLimite4h,
-      jornada440,
-    )
+    // Jornada prevista padrão caso fosse dia trabalhado comum.
+    // Na 12/36 todo dia trabalhado prevê 12h (720 min), independentemente do
+    // tipo de loja ou dia da semana; a janela de 2 semanas soma 84h.
+    const previstaPadrao =
+      escalaEfetiva === '12x36'
+        ? JORNADA_DIARIA_12X36_MINUTOS
+        : obterJornadaDiariaPrevistaMinutos(
+            tipoJornada,
+            clone.dia_semana,
+            isLojaShopping,
+            false,
+            sabadoSemLimite4h,
+            jornada440,
+          )
 
     // (A) TRÊS TIPOS DE FOLGA + LEGADOS:
     // 1. Folga semanal ('folga_semanal' ou legado 'folga' regular): descanso previsto na escala, NÃO abate nada (saldo zero).
@@ -767,6 +858,15 @@ export function recalcularEValidarGrade(
       calcularHorasTrabalhadasDia(clone)
     clone.horas_trabalhadas_minutos = trabalhadoMinutos
 
+    // 12/36 — intervalo de almoço: mínimo 1h (CLT) e máximo 2h.
+    if (escalaEfetiva === '12x36' && intervaloTotalMinutos > ALMOCO_MAX_12X36_MINUTOS) {
+      inconsistencias.push({
+        tipo: 'intervalo_curto',
+        mensagem: `Escala 12/36: intervalo de almoço de ${minutosParaHora(intervaloTotalMinutos)} excede o máximo de 2h.`,
+        severidade: 'aviso',
+      })
+    }
+
     // Batida parcial (uma batida só) em dia JÁ PASSADO: permanece alerta vermelho.
     if (incompleto) {
       inconsistencias.push({
@@ -776,8 +876,14 @@ export function recalcularEValidarGrade(
       })
     }
 
-    // Regra loja de rua em domingo/feriado sem campanha
-    if (!isLojaShopping && ehDomingoOuFeriado && trabalhadoMinutos > 0) {
+    // Regra loja de rua em domingo/feriado sem campanha — NÃO se aplica na 12/36,
+    // onde domingo/feriado são dia comum e a loja de rua opera naturalmente neles.
+    if (
+      escalaEfetiva !== '12x36' &&
+      !isLojaShopping &&
+      ehDomingoOuFeriado &&
+      trabalhadoMinutos > 0
+    ) {
       const temCampanha = campanhasDatasSet.has(dataApenas)
       if (!temCampanha) {
         inconsistencias.push({
@@ -857,6 +963,16 @@ export function recalcularEValidarGrade(
           tipo: 'intervalo_curto',
           mensagem: validIntervalo.aviso,
           severidade: avisoAmareloJustificado ? 'aviso' : 'info',
+        })
+      }
+
+      // ESCALA 12/36: almoço entre 1h e 2h. Abaixo de 1h o mínimo CLT (regra
+      // acima) já acusa vermelho; acima de 2h vira aviso amarelo.
+      if (escalaEfetiva === '12x36' && intervaloTotalMinutos > ALMOCO_MAX_12X36_MINUTOS) {
+        inconsistencias.push({
+          tipo: 'intervalo_curto',
+          mensagem: `Escala 12/36: intervalo de almoço de ${minutosParaHora(intervaloTotalMinutos)} (máximo permitido é 2h).`,
+          severidade: 'aviso',
         })
       }
     } else {
@@ -982,13 +1098,14 @@ export function recalcularEValidarGrade(
     }
   }
 
-  // ALERTA 5x2: avisos das regras semanais da escala (2 folgas obrigatórias na
-  // semana seg–dom, máx. 5 dias diretos, domingo sim/domingo não para mulheres)
-  // só quando a folha está na escala 5x2 — vazia nas demais escalas.
+  // ALERTAS DE ESCALA: na 5x2, avisos das regras semanais (2 folgas obrigatórias
+  // na semana seg–dom, máx. 5 dias diretos, domingo sim/domingo não para mulheres);
+  // na 12/36, avisos das janelas de 2 semanas (7 jornadas de 12h = 84h por janela).
   const alertaFolgas5x2 =
-    escala === '5x2'
+    escalaEfetiva === '5x2'
       ? validarRegrasSemanais5x2(atualizados, sexoColaborador).map((a) => a.mensagem)
       : []
+  const alertas12x36 = escalaEfetiva === '12x36' ? validarJanela14Dias12x36(atualizados) : []
 
   return {
     lancamentosAtualizados: atualizados,
@@ -1002,5 +1119,6 @@ export function recalcularEValidarGrade(
     totalAlertasVermelhos,
     indicesBloqueados7Dias,
     alertaFolgas5x2,
+    alertasEscala: escalaEfetiva === '5x2' ? alertaFolgas5x2 : alertas12x36,
   }
 }

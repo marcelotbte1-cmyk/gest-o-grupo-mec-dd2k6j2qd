@@ -42,6 +42,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Switch } from '@/components/ui/switch'
 import { useToast } from '@/hooks/use-toast'
 import { toast as sonnerToast } from 'sonner'
 import { validarCampoWhatsAppCadastros } from '@/services/whatsappMetasHelper'
@@ -58,7 +59,7 @@ import {
   excluirFormaPagamentoAdicional,
 } from '@/services/lojaFormasPagamentoAdicionaisService'
 import type { FormaPagamentoAdicional } from '@/types'
-import { Switch } from '@/components/ui/switch'
+import { normalizarEscalaPonto } from '@/lib/pontoCalculos'
 
 export const AdminCadastros: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -87,8 +88,11 @@ export const AdminCadastros: React.FC = () => {
   // Modal de Horário de Loja
   const [modalHorarioAberto, setModalHorarioAberto] = useState(false)
   const [horarioEditando, setHorarioEditando] = useState<Partial<PontoLojaHorario> | null>(null)
-  const [escala5x2Horario, setEscala5x2Horario] = useState(false)
+  const [escalaFolhaHorario, setEscalaFolhaHorario] = useState<'5x2' | '12x36'>('12x36')
   const [salvandoHorario, setSalvandoHorario] = useState(false)
+  // Lista de lojas posicionadas por padrão em 12/36 (sem escala marcada) na 1ª carga
+  const [lojasPosicionadasPadrao, setLojasPosicionadasPadrao] = useState<string[] | null>(null)
+  const [toastPadraoMostrado, setToastPadraoMostrado] = useState(false)
 
   // Modal de Campanhas
   const [modalCampanhaAberto, setModalCampanhaAberto] = useState(false)
@@ -121,6 +125,19 @@ export const AdminCadastros: React.FC = () => {
       setCampanhas(campanhasRes)
       setPdvs(pdvsRes)
       setFormasAdicionais(formasAdicRes)
+      // FASE 2 (vigência 14/12/2026): lojas sem escala marcada (escala_5x2 null/false
+      // legado de 6x1) ficam posicionadas por padrão como 12/36 — informativo único.
+      const semEscala = ljRes
+        .filter((l) => l.escala_5x2 !== true)
+        .map((l) => `${l.codigo} — ${l.nome}`)
+      setLojasPosicionadasPadrao(semEscala)
+      if (!toastPadraoMostrado && semEscala.length > 0) {
+        sonnerToast.info(
+          `${semEscala.length} loja(s) sem escala marcada foram posicionadas por padrão como 12/36: ${semEscala.join('; ')}`,
+          { duration: 12000 },
+        )
+        setToastPadraoMostrado(true)
+      }
     } catch (err) {
       console.error('Erro ao carregar cadastros:', err)
     } finally {
@@ -764,17 +781,19 @@ export const AdminCadastros: React.FC = () => {
                         <td className="p-3 text-center">
                           {(() => {
                             const lojaDaLinha = lojas.find((lj) => lj.id === h.loja_id)
-                            const em5x2 = lojaDaLinha?.escala_5x2 === true
+                            const escala = normalizarEscalaPonto(
+                              lojaDaLinha?.escala_5x2 ? '5x2' : '12x36',
+                            )
                             return (
                               <Badge
                                 variant="outline"
                                 className={`text-[10px] font-semibold ${
-                                  em5x2
+                                  escala === '5x2'
                                     ? 'border-emerald-300 text-emerald-700 bg-emerald-50'
-                                    : 'border-slate-300 text-slate-600 bg-slate-50'
+                                    : 'border-blue-300 text-blue-700 bg-blue-50'
                                 }`}
                               >
-                                {em5x2 ? '5x2' : '6x1'}
+                                {escala}
                               </Badge>
                             )
                           })()}
@@ -807,8 +826,10 @@ export const AdminCadastros: React.FC = () => {
                             className="h-7 w-7 p-0 text-slate-600 hover:text-amber-700"
                             onClick={() => {
                               setHorarioEditando(h)
-                              setEscala5x2Horario(
-                                lojas.find((lj) => lj.id === h.loja_id)?.escala_5x2 === true,
+                              setEscalaFolhaHorario(
+                                lojas.find((lj) => lj.id === h.loja_id)?.escala_5x2 === true
+                                  ? '5x2'
+                                  : '12x36',
                               )
                               setModalHorarioAberto(true)
                             }}
@@ -1188,11 +1209,13 @@ export const AdminCadastros: React.FC = () => {
                 // separada da escala de funcionamento (escala_tipo) e dos horários.
                 const lojaAtualizada = await pb
                   .collection('lojas')
-                  .update<Loja>(horarioEditando.loja_id, { escala_5x2: escala5x2Horario })
+                  .update<Loja>(horarioEditando.loja_id, {
+                    escala_5x2: escalaFolhaHorario === '5x2',
+                  })
                 setLojas((prev) =>
                   prev.map((item) =>
                     item.id === lojaAtualizada.id
-                      ? { ...item, escala_5x2: escala5x2Horario }
+                      ? { ...item, escala_5x2: escalaFolhaHorario === '5x2' }
                       : item,
                   ),
                 )
@@ -1328,21 +1351,26 @@ export const AdminCadastros: React.FC = () => {
                 />
               </div>
 
-              <div className="flex items-center justify-between border rounded p-2.5 bg-slate-50">
-                <div className="space-y-0.5">
-                  <span className="text-xs font-semibold text-slate-800">
-                    Escala 5x2 (42h/semana, 8h24/dia)
-                  </span>
-                  <p className="text-[10px] text-slate-500">
-                    Escala da folha de ponto: 2 folgas por semana (seg–dom), máx. 5 dias diretos.
-                    Não altera a escala de funcionamento nem os horários. Desmarcado = 6x1.
-                  </p>
-                </div>
-                <Switch
-                  checked={escala5x2Horario}
-                  onCheckedChange={setEscala5x2Horario}
-                  aria-label="Escala 5x2 (42h/semana, 8h24/dia)"
-                />
+              <div className="space-y-1">
+                <Label className="text-xs">Escala Folha *</Label>
+                <Select
+                  value={escalaFolhaHorario}
+                  onValueChange={(val) => setEscalaFolhaHorario(val as '5x2' | '12x36')}
+                >
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="5x2">5x2 (42h/semana, 8h24/dia)</SelectItem>
+                    <SelectItem value="12x36">
+                      12/36 (jornada 12h, folga no dia seguinte)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-[10px] text-slate-500">
+                  Escala da folha de ponto (vigência 14/12/2026) — a 6x1 deixou de existir. Não
+                  altera a escala de funcionamento nem os horários.
+                </p>
               </div>
             </div>
 
@@ -1686,23 +1714,30 @@ export const AdminCadastros: React.FC = () => {
                 </p>
               </div>
 
-              <div className="flex items-center justify-between border rounded p-2.5 bg-slate-50">
-                <div className="space-y-0.5">
-                  <span className="text-xs font-semibold text-slate-800">
-                    Escala 5x2 (42h/semana, 8h24/dia)
-                  </span>
-                  <p className="text-[10px] text-slate-500">
-                    Escala da folha de ponto: 2 folgas por semana (seg–dom), máx. 5 dias diretos.
-                    Não altera a escala de funcionamento nem os horários. Desmarcado = 6x1.
-                  </p>
-                </div>
-                <Switch
-                  checked={lojaEditando?.escala_5x2 === true}
-                  onCheckedChange={(checked) =>
-                    setLojaEditando((prev) => (prev ? { ...prev, escala_5x2: checked } : null))
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-700">Escala Folha</Label>
+                <Select
+                  value={lojaEditando?.escala_5x2 === true ? '5x2' : '12x36'}
+                  onValueChange={(val) =>
+                    setLojaEditando((prev) =>
+                      prev ? { ...prev, escala_5x2: val === '5x2' } : null,
+                    )
                   }
-                  aria-label="Escala 5x2 (42h/semana, 8h24/dia)"
-                />
+                >
+                  <SelectTrigger className="text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="5x2">5x2 (42h/semana, 8h24/dia)</SelectItem>
+                    <SelectItem value="12x36">
+                      12/36 (jornada 12h, folga no dia seguinte)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-slate-500">
+                  Escala da folha de ponto (vigência 14/12/2026) — a 6x1 deixou de existir. Não
+                  altera a escala de funcionamento nem os horários.
+                </p>
               </div>
             </div>
 
