@@ -542,6 +542,8 @@ export function recalcularEValidarGrade(
   indicesBloqueados7Dias: number[]
   alertaFolgas5x2: string[]
   alertasEscala: string[]
+  /** Mensagens de escala 5x2 por data ISO (para a coluna Alertas do dia na grade). */
+  alertasEscalaPorDia: Record<string, string[]>
 } {
   const escalaEfetiva = normalizarEscalaPonto(escala)
   const campanhasDatasSet = new Set(
@@ -1097,6 +1099,16 @@ export function recalcularEValidarGrade(
       ? validarRegrasSemanais5x2(atualizados, sexoColaborador).map((a) => a.mensagem)
       : []
   const alertas12x36 = escalaEfetiva === '12x36' ? validarJanela14Dias12x36(atualizados) : []
+  const alertasEscalaPorDia: Record<string, string[]> = {}
+  if (escalaEfetiva === '5x2') {
+    for (const av of validarRegrasSemanais5x2(atualizados, sexoColaborador)) {
+      const chave = (av.dia?.data || '').split(/[T\s]/)[0]
+      if (!chave) continue
+      const lista = alertasEscalaPorDia[chave] || []
+      lista.push(av.mensagem)
+      alertasEscalaPorDia[chave] = lista
+    }
+  }
 
   return {
     lancamentosAtualizados: atualizados,
@@ -1111,5 +1123,6 @@ export function recalcularEValidarGrade(
     indicesBloqueados7Dias,
     alertaFolgas5x2,
     alertasEscala: escalaEfetiva === '5x2' ? alertaFolgas5x2 : alertas12x36,
+    alertasEscalaPorDia,
   }
 }

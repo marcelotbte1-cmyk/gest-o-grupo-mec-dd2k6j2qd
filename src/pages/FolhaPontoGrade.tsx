@@ -60,6 +60,8 @@ import {
   listarCampanhas,
   reabrirFolhaPonto,
   arquivarFolhaPonto,
+  resolverEscala5x2Loja,
+  resolverSexoFolhaId,
 } from '@/services/ponto'
 import { ModalFechamentoMensal } from '@/components/ModalFechamentoMensal'
 import { ModalAssinaturaEletronica } from '@/components/ModalAssinaturaEletronica'
@@ -73,6 +75,7 @@ import {
   horaParaMinutos,
   recalcularEValidarGrade,
   formatarTituloFolha,
+  validarRegrasSemanais5x2,
 } from '@/lib/pontoCalculos'
 import { formatarDataDDMMAA, formatarDataBR } from '@/lib/formatters'
 import {
@@ -463,6 +466,33 @@ export function FolhaPontoGrade() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folha?.colaborador_id])
 
+  // ESCALA DA FOLHA (Fase 2): deriva de lojas.escala_5x2 da loja ATUANTE
+  // (true = 5x2; false/vazio = 12/36, padrão). O sexo do colaborador alimenta a
+  // regra 5x2 'domingo sim, domingo não' — mesmo padrão da janela de contrato.
+  const escalaFolha = useMemo<'5x2' | '12x36'>(
+    () => (resolverEscala5x2Loja(folha?.expand?.loja_atuante_id as any) ? '5x2' : '12x36'),
+    [folha?.expand?.loja_atuante_id],
+  )
+  const [sexoColaborador, setSexoColaborador] = useState<string | null>(null)
+  useEffect(() => {
+    let vivo = true
+    if (!folha?.colaborador_id) {
+      setSexoColaborador(null)
+      return
+    }
+    resolverSexoFolhaId(folha.colaborador_id)
+      .then((s) => {
+        if (vivo) setSexoColaborador(s)
+      })
+      .catch(() => {
+        if (vivo) setSexoColaborador(null)
+      })
+    return () => {
+      vivo = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folha?.colaborador_id])
+
   const indicesForaJanela = useMemo(() => {
     const set = new Set<number>()
     if (!janelaContrato) return set
@@ -724,6 +754,10 @@ export function FolhaPontoGrade() {
                 campanhasLoja,
                 Boolean(folha.expand?.loja_atuante_id?.ponto_sabado_sem_limite),
                 jornada440Loja,
+                // ESCALA + SEXO (Fase 2): motor 5x2/12x36 correto também no
+                // recálculo do saldo inicial manual.
+                escalaFolha,
+                sexoColaborador,
               )
               return {
                 saldo_normal_minutos: saldos.saldoNormal + novoNormal,
@@ -775,6 +809,8 @@ export function FolhaPontoGrade() {
       horarioLoja,
       campanhasLoja,
       user,
+      escalaFolha,
+      sexoColaborador,
     ],
   )
   // As 2 assinaturas concluídas (Funcionário e Gerente)
@@ -808,6 +844,9 @@ export function FolhaPontoGrade() {
     errosBloqueio,
     totalAlertasVermelhos,
     indicesBloqueados7Dias,
+    alertaFolgas5x2,
+    alertasEscala,
+    alertasEscalaPorDia,
     diasTrabalhadosFerias,
   } = useMemo(() => {
     if (!folha) {
@@ -822,6 +861,9 @@ export function FolhaPontoGrade() {
         errosBloqueio: [],
         totalAlertasVermelhos: 0,
         indicesBloqueados7Dias: [] as number[],
+        alertaFolgas5x2: [] as string[],
+        alertasEscala: [] as string[],
+        alertasEscalaPorDia: {} as Record<string, string[]>,
         diasTrabalhadosFerias: [] as string[],
       }
     }
@@ -855,6 +897,11 @@ export function FolhaPontoGrade() {
       // (reabertura/ajuste RH) tenha aplicado o aviso sem converter o tipo
       // (caso Diana Aline 11/2026, dia 26/10).
       janelaContrato,
+      // ESCALA + SEXO (Fase 2): o motor 5x2 (42h/sem, 8h24/dia, 2 folgas seg–dom)
+      // ou 12/36 (janelas de 2 semanas, 84h) é escolhido por lojas.escala_5x2;
+      // o sexo alimenta a regra 'domingo sim, domingo não'.
+      escalaFolha,
+      sexoColaborador,
     )
 
     // Os cartões de saldo devem exibir o mesmo critério do fechamento:
@@ -868,7 +915,16 @@ export function FolhaPontoGrade() {
         resultado.saldoFeriadoMinutos + (folha.saldo_inicial_feriado_minutos || 0),
       diasTrabalhadosFerias,
     }
-  }, [lancamentos, folha, horarioLoja, campanhasLoja, periodosFerias, janelaContrato])
+  }, [
+    lancamentos,
+    folha,
+    horarioLoja,
+    campanhasLoja,
+    periodosFerias,
+    janelaContrato,
+    escalaFolha,
+    sexoColaborador,
+  ])
 
   // TOTAL do Banco de Horas com o MESMO critério do card do cabeçalho: soma dos
   // saldo_dia dos lançamentos por banco_tipo + acumulado anterior (saldo_inicial).
@@ -2332,6 +2388,23 @@ export function FolhaPontoGrade() {
         </div>
       </div>
 
+      {/* ALERTAS DE ESCALA (Fase 2): regras semanais da 5x2 (2 folgas seg–dom,
+          'domingo sim, domingo não' para mulheres) e janelas de 14 dias da 12/36 —
+          AVISOS amarelos, sem bloquear o salvamento. */}
+      {(alertaFolgas5x2.length > 0 || alertasEscala.length > 0) && (
+        <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 text-amber-900 flex items-start gap-3 text-xs">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <ul className="list-disc list-inside space-y-1 font-semibold text-amber-800">
+            {alertaFolgas5x2.map((msg, i) => (
+              <li key={`fx2-${i}`}>{msg}</li>
+            ))}
+            {alertasEscala.map((msg, i) => (
+              <li key={`esc-${i}`}>{msg}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* BLOQUEIO 7 DIAS (PARCIAL): dias do 7º consecutivo em diante ficam trancados,
           mas a folha continua salvando os dias anteriores normalmente */}
       <div className="folha-ponto-alertas-topo">
@@ -3268,6 +3341,24 @@ export function FolhaPontoGrade() {
                                       : ''}
                                   </span>
                                 )}
+
+                                {/* ESCALA 5x2 (Fase 2): avisos da semana seg–dom
+                                    ancorados neste dia (2 folgas, máx. 5 dias
+                                    diretos, 'domingo sim, domingo não'). */}
+                                {(
+                                  alertasEscalaPorDia[String(item.data || '').split(/[T\s]/)[0]] ||
+                                  []
+                                ).map((msgEsc, eIdx) => (
+                                  <div
+                                    key={`escala-${eIdx}`}
+                                    className="text-xs flex items-start gap-1 leading-tight text-amber-800 font-medium bg-amber-50 px-1 py-0.5 rounded"
+                                  >
+                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                                    <span className="break-words" title={msgEsc}>
+                                      {msgEsc}
+                                    </span>
+                                  </div>
+                                ))}
 
                                 {alertas.map((a, aIdx) => (
                                   <div
