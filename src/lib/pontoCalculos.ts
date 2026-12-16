@@ -380,6 +380,10 @@ export function semanaSegDomDe(dataIso: string): { inicio: string; fim: string }
   const partes = (dataIso || '').split('-')
   if (partes.length < 3) return null
   const d = new Date(Date.UTC(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]), 12))
+  // GUARDA de formatação (não altera cálculo): data inválida/vazia não pode
+  // chegar a toISOString() — lançaria RangeError 'Invalid time value' e
+  // derrubaria a folha inteira. Devolve null e o chamador trata.
+  if (isNaN(d.getTime())) return null
   const desloc = (d.getUTCDay() + 6) % 7 // 0=seg ... 6=dom
   const inicio = new Date(d.getTime() - desloc * 24 * 60 * 60 * 1000)
   const fim = new Date(inicio.getTime() + 6 * 24 * 60 * 60 * 1000)
