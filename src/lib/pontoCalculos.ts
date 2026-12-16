@@ -858,15 +858,6 @@ export function recalcularEValidarGrade(
       calcularHorasTrabalhadasDia(clone)
     clone.horas_trabalhadas_minutos = trabalhadoMinutos
 
-    // 12/36 — intervalo de almoço: mínimo 1h (CLT) e máximo 2h.
-    if (escalaEfetiva === '12x36' && intervaloTotalMinutos > ALMOCO_MAX_12X36_MINUTOS) {
-      inconsistencias.push({
-        tipo: 'intervalo_curto',
-        mensagem: `Escala 12/36: intervalo de almoço de ${minutosParaHora(intervaloTotalMinutos)} excede o máximo de 2h.`,
-        severidade: 'aviso',
-      })
-    }
-
     // Batida parcial (uma batida só) em dia JÁ PASSADO: permanece alerta vermelho.
     if (incompleto) {
       inconsistencias.push({
