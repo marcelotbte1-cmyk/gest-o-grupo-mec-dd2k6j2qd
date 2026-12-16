@@ -18,6 +18,7 @@ import {
   gerarDatasPeriodo,
   formatarTituloFolha,
   recalcularEValidarGrade,
+  normalizarEscalaPonto,
 } from '@/lib/pontoCalculos'
 import {
   validarIntervalosCLTGrade,
@@ -95,6 +96,50 @@ export async function listarFolhasPontoPorLoja(
   })
 
   return visiveis
+}
+
+/** True quando a loja usa a escala 5x2 (lojas.escala_5x2); false = 12/36. */
+export function resolverEscala5x2Loja(loja?: { escala_5x2?: boolean } | null): boolean {
+  return Boolean(loja?.escala_5x2)
+}
+
+/**
+ * Sexo do colaborador (colaboradores.sexo) para a regra 5x2 "domingo sim,
+ * domingo não". Indisponível resolve vazio — nunca bloqueia o fluxo.
+ */
+export async function resolverSexoFolhaId(colaboradorId: string): Promise<string | null> {
+  if (!colaboradorId) return null
+  try {
+    const colab = await pb.collection('colaboradores').getOne<any>(colaboradorId)
+    return String(colab?.sexo || '').trim() || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Resolve a escala (EscalaPonto) e o sexo do colaborador de uma folha a partir
+ * do banco — usados como parâmetros do motor de cálculo em TODOS os caminhos
+ * de recálculo/gravação (5x2 vs 12/36 + regra domingo sim/não).
+ * Falha resolve padrão (12/36, sexo indefinido) — nunca bloqueia o fluxo.
+ */
+export async function resolverEscalaESexoFolha(
+  folha: PontoFolha,
+): Promise<{ escala: '5x2' | '12x36'; sexoColaborador?: string | null }> {
+  const escala = normalizarEscalaPonto(
+    (folha.expand?.loja_atuante_id as Loja | undefined)?.escala_5x2 === true ? '5x2' : undefined,
+  )
+  let sexoColaborador: string | null = null
+  const colabId = String((folha as any).colaborador_id || '')
+  if (colabId) {
+    try {
+      const colab = await pb.collection('colaboradores').getOne<any>(colabId)
+      sexoColaborador = String(colab?.sexo || '').trim() || null
+    } catch {
+      /* colaborador indisponível — sexo indefinido */
+    }
+  }
+  return { escala, sexoColaborador }
 }
 
 /**
@@ -810,7 +855,9 @@ export async function salvarGradePonto(
   falhados: { id: string; mensagem: string }[]
 }> {
   const isShopping = loja?.local_tipo === 'Loja de Shopping'
-  // L08 (jornada 440): sobrepõe a regra de rua e a de sábado sem limite.
+  // ESCALA POR LOJA (Fase 2): deriva a escala de lojas.escala_5x2
+  // (true=5x2, false/vazio=12/36) para o motor — nunca mais o default.
+  const escalaLoja: '5x2' | '12x36' = resolverEscala5x2Loja(loja) ? '5x2' : '12x36'
   const jornada440 = Boolean(loja?.ponto_jornada_440)
   const sabadoSemLimite = jornada440 ? false : Boolean(loja?.ponto_sabado_sem_limite)
   const horarioLoja = loja ? await obterHorarioLoja(loja.id) : null
@@ -873,6 +920,18 @@ export async function salvarGradePonto(
   // Recalcular e validar (sobre a grade JÁ JANELADA) — a janela vai ao motor
   // (9º parâmetro) para que dia fora do contrato nunca gere falta, em linha com
   // os demais caminhos (FolhaPontoGrade, sincronia de férias, folha seguinte).
+  // SEXO DO COLABORADOR (Fase 2): para a regra 5x2 "domingo sim, domingo não".
+  let sexoColabSave: string | null = null
+  try {
+    sexoColabSave = await resolverSexoFolhaId(
+      String(
+        (await pb.collection('ponto_folhas').getOne<PontoFolha>(folhaId)).colaborador_id || '',
+      ),
+    )
+  } catch {
+    /* sexo indisponível — regra de domingo não se aplica */
+  }
+
   const resultado = recalcularEValidarGrade(
     lancamentosJanela,
     tipoJornada,
@@ -882,6 +941,10 @@ export async function salvarGradePonto(
     sabadoSemLimite,
     jornada440,
     janelaContratoSave,
+    // ESCALA POR LOJA (Fase 2): 5x2 ou 12/36 de lojas.escala_5x2 + sexo do
+    // colaborador da folha (regra domingo sim/não).
+    escalaLoja,
+    sexoColabSave,
   )
 
   if (resultado.temBloqueio7Dias) {
@@ -1450,6 +1513,12 @@ export async function fecharFolhaPonto(dados: {
             folhaSeguinte.colaborador_id,
             folhaSeguinte.expand?.colaborador_id,
           ),
+          // ESCALA POR LOJA (Fase 2): 5x2/12x36 da loja atuante da folha
+          // seguinte + sexo do colaborador (regra domingo sim/não).
+          normalizarEscalaPonto(
+            resolverEscala5x2Loja(folhaSeguinte.expand?.loja_atuante_id) ? '5x2' : undefined,
+          ),
+          await resolverSexoFolhaId(String(folhaSeguinte.colaborador_id || '')),
         )
         await pb.collection('ponto_folhas').update(folhaSeguinte.id, {
           saldo_inicial_normal_minutos: repassadoNormalMinutos,
@@ -1784,6 +1853,12 @@ export async function editarFolhaPontoAdmin(dados: {
           String((folhaAnterior as any).colaborador_id || ''),
           folhaAnterior.expand?.colaborador_id,
         ),
+        // ESCALA POR LOJA (Fase 2): 5x2/12x36 da loja atuante + sexo do
+        // colaborador (regra domingo sim/não).
+        normalizarEscalaPonto(
+          resolverEscala5x2Loja(folhaAnterior.expand?.loja_atuante_id) ? '5x2' : undefined,
+        ),
+        await resolverSexoFolhaId(String((folhaAnterior as any).colaborador_id || '')),
       )
       camposParaGravar = {
         ...camposParaGravar,
