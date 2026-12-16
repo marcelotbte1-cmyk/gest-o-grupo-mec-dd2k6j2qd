@@ -133,6 +133,21 @@ export function imprimirSemTituloArquivo(): void {
   setTimeout(restaurar, 1000)
 }
 
+/** Formata data/hora em pt-BR sem crashar a tela: valor vazio/ausente ou data
+ *  inválida (ex.: '' vindo do banco em assinatura/fechamento) exibe
+ *  'Data não registrada' em vez de lançar RangeError 'Invalid time value'. */
+export function formatarDataHoraSegura(valor: string | null | undefined): string {
+  const txt = (valor || '').trim()
+  if (txt === '') return 'Data não registrada'
+  try {
+    const d = new Date(txt)
+    if (isNaN(d.getTime())) return 'Data não registrada'
+    return d.toLocaleString('pt-BR')
+  } catch {
+    return 'Data não registrada'
+  }
+}
+
 /** Converte '±HH:MM' (sinal opcional) em minutos, aceitando negativo; string vazia = 0; null se inválido. */
 function hhmmComSinalParaMinutos(valor: string): number | null {
   const txt = (valor || '').trim().replace(/\s+/g, '')
@@ -3422,11 +3437,7 @@ export function FolhaPontoGrade() {
             <span className="text-[11px] font-normal text-slate-600">
               Fechado em:{' '}
               <strong>
-                {folha.dados_fechamento?.fechado_em || folha.fechado_em
-                  ? new Date(
-                      folha.dados_fechamento?.fechado_em || folha.fechado_em || '',
-                    ).toLocaleString('pt-BR')
-                  : 'Data não registrada'}
+                {formatarDataHoraSegura(folha.dados_fechamento?.fechado_em || folha.fechado_em)}
               </strong>{' '}
               • Decisão registrada por:{' '}
               <strong>
@@ -3580,9 +3591,8 @@ export function FolhaPontoGrade() {
                       CPF: {folha.assinatura_funcionario_cpf}
                     </div>
                     <div className="text-[9px] print:text-[7.5px] text-slate-500">
-                      Assinado em:{' '}
-                      {new Date(folha.assinatura_funcionario_em || '').toLocaleString('pt-BR')} •
-                      IP: {folha.assinatura_funcionario_ip || 'Auditado'}
+                      Assinado em: {formatarDataHoraSegura(folha.assinatura_funcionario_em)} • IP:{' '}
+                      {folha.assinatura_funcionario_ip || 'Auditado'}
                     </div>
                     <div className="text-[8.5px] text-emerald-800 font-semibold pt-0.5">
                       Portaria MTP nº 671/2021
@@ -3696,8 +3706,7 @@ export function FolhaPontoGrade() {
                       CPF: {folha.assinatura_gerente_cpf}
                     </div>
                     <div className="text-[9px] print:text-[7.5px] text-slate-500">
-                      Assinado em:{' '}
-                      {new Date(folha.assinatura_gerente_em || '').toLocaleString('pt-BR')} • IP:{' '}
+                      Assinado em: {formatarDataHoraSegura(folha.assinatura_gerente_em)} • IP:{' '}
                       {folha.assinatura_gerente_ip || 'Auditado'}
                     </div>
                     <div className="text-[8.5px] text-emerald-800 font-semibold pt-0.5">
