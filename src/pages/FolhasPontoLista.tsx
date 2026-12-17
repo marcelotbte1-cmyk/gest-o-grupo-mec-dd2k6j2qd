@@ -2671,7 +2671,11 @@ export function FolhasPontoLista() {
             <div className="bg-slate-50 border border-slate-200 rounded p-2.5 text-[11px] text-slate-600 space-y-1">
               <div className="font-semibold text-slate-700">Regras aplicadas na geração:</div>
               <div>• Grade completa do período 26 a 25 com feriados móveis/fixos calculados</div>
-              <div>• Lojas de Shopping: domingos são dias comuns (só feriados vão a 100%)</div>
+              <div>
+                • Escala 5x2 (lojas de rua e shopping): só feriados vão a 100% — domingos são dias
+                comuns
+              </div>
+              <div>• Escala 12/36 em loja de rua: domingos e feriados vão a 100%</div>
               <div>• Lojas L3, L4, L5 e L6: carga restrita a 8h; L01: 6h ou 8h</div>
               <div>• Cargos de liderança (gerentes) são excluídos (usam Controle de Folgas)</div>
               <div>• Folhas existentes são preservadas (não há duplicidade de registros)</div>

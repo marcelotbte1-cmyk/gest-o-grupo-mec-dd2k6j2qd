@@ -317,7 +317,10 @@ export function calcularHorasTrabalhadasDia(lanc: Partial<PontoLancamentoDiario>
 /**
  * Tipos de escala da folha de ponto por loja (vigência 14/12/2026).
  * - '5x2': 42h/semana, 8h24/dia (jornada 8h), 07:12/dia (jornada 6h), semana
- *   contada de SEGUNDA a DOMINGO com 2 folgas e máximo 5 dias diretos.
+ *   contada de SEGUNDA a DOMINGO com 2 folgas e máximo 5 dias diretos. FASE 2
+ *   (v0.0.979, vigência 14/12/26): FERIADO é o ÚNICO dia com hora 100%, tanto em
+ *   loja de RUA quanto de shopping — domingo trabalhado de loja de rua é DIA
+ *   COMUM (regra antiga rua = domingo + feriado revogada).
  * - '12x36': jornada de 12h com folga no dia seguinte (3 dias numa semana, 4 na
  *   outra; janela de 2 semanas = 84h, média 42h semanais). Domingo e feriado são
  *   DIA COMUM — sem hora extra 100% nem folga compensatória, mesmo em loja de rua.
@@ -625,13 +628,15 @@ export function recalcularEValidarGrade(
     // ESCALA 12/36: domingo e feriado são DIA COMUM — trabalho neles NÃO gera
     // hora extra 100% nem folga compensatória (banco normal sempre), também em
     // loja de rua (premissa 12/36 nº 4 vence as regras de rua do 5x2).
+    // FASE 2 (v0.0.979, vigência 14/12/26): na 5x2 o FERIADO é o ÚNICO dia com
+    // 100% — tanto em loja de shopping quanto em loja de RUA. Domingo trabalhado
+    // em loja de rua deixa de ser dia diferenciado e passa a ser DIA COMUM
+    // (regra antiga rua = domingo + feriado revogada). A 12/36 não muda nada.
     let bancoTipo: 'normal' | 'feriado' = 'normal'
     if (escalaEfetiva === '12x36') {
       bancoTipo = 'normal'
-    } else if (isLojaShopping) {
-      bancoTipo = ehFeriado ? 'feriado' : 'normal'
     } else {
-      bancoTipo = ehDomingoOuFeriado ? 'feriado' : 'normal'
+      bancoTipo = ehFeriado ? 'feriado' : 'normal'
     }
     clone.banco_tipo = bancoTipo
 

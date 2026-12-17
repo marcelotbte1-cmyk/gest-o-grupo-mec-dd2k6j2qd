@@ -226,6 +226,7 @@ export function gerarHtmlEspelhoPontoAssinado(
     Total Trabalhado: <strong>${minutosParaHora(folha.total_horas_trabalhadas_minutos || 0)}</strong> |
     Saldo Normal Acumulado: <strong>${minutosParaHora(folha.saldo_normal_minutos || 0, true)}</strong> |
     ${isLojaShopping ? 'Saldo Feriados (100%)' : 'Saldo Domingos/Feriados (100%)'}: <strong>${minutosParaHora(folha.saldo_feriado_minutos || 0, true)}</strong>
+    <!-- FASE 2 (v0.0.979): na 5x2 só feriado gera 100% também em loja de rua; o rótulo "Domingos/Feriados" é o nome do banco (banco_tipo 'feriado'), não a regra do dia -->
   </div>
 
   ${

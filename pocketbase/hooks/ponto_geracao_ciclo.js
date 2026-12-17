@@ -3,7 +3,7 @@
 // 1. Cron diário às 06:00 BRT (09:00 UTC): no dia 26 de cada mês (ou primeiro dia útil seguinte se dia 26 cair em sábado/domingo).
 // 2. Colaboradores elegíveis: ativos, com loja atuante, excluindo lideranças/gerentes sem folha (Controle de Folgas).
 // 3. Carga horária: L3/L4/L5 somente 8h; L6 somente 8h; L01 6h ou 8h; demais respeitam histórico/cargo/cadastro.
-// 4. Lojas de Shopping (local_tipo === 'Loja de Shopping'): domingo trabalhado é dia COMUM (banco_tipo: 'normal'), apenas feriado é 100% ('feriado').
+// 4. Hora diferenciada (banco_tipo 'feriado' = 100%): FASE 2 (v0.0.979, vigência 14/12/26) — na escala 5x2 o FERIADO é o ÚNICO dia com 100%, tanto em loja de rua quanto de shopping (domingo de rua é dia COMUM); na 12/36 mantém-se a regra antiga: rua = domingo + feriado, shopping = só feriado.
 // 5. Idempotente: pula colaboradores que já possuam folha no ciclo (por repasse de fechamento ou batida do dia 25).
 // 6. Auditoria registrada na collection 'auditoria' (entidade: 'ponto_folhas') com total por loja.
 // 7. Notificação criada na collection 'notificacoes' com resumo para o painel de pendências do RH.
@@ -457,15 +457,22 @@ routerAdd('POST', '/backend/v1/ponto/gerar-ciclo', (e) => {
 
     // 7. Criar os lançamentos diários com regras de shopping x rua
     const isLojaShopping = lojaInfo.local_tipo === 'Loja de Shopping'
+    // FASE 2 (v0.0.979, vigência 14/12/26): na 5x2 o FERIADO é o ÚNICO dia com
+    // 100% — domingo de loja de RUA é dia COMUM, igual ao shopping. A 12/36
+    // (escala_5x2 false/vazio) mantém a regra antiga de rua intacta.
+    const escala5x2Loja = Boolean(lojaInfo.escala_5x2)
 
     for (let d = 0; d < datasCiclo.length; d++) {
       const item = datasCiclo[d]
-      // Regra de Shopping: domingo trabalhado é dia COMUM (normal), só feriado é banco 'feriado' (100%)
-      // Regra de Rua: domingos e feriados vão para banco 'feriado'
       let bancoTipoInicial = 'normal'
-      if (isLojaShopping) {
+      if (escala5x2Loja) {
+        // 5x2: só feriado é banco 'feriado' (100%), rua e shopping iguais
+        bancoTipoInicial = item.ehFeriado ? 'feriado' : 'normal'
+      } else if (isLojaShopping) {
+        // 12/36 Shopping: domingo trabalhado é dia COMUM (normal), só feriado é 100%
         bancoTipoInicial = item.ehFeriado ? 'feriado' : 'normal'
       } else {
+        // 12/36 Rua: domingos e feriados vão para banco 'feriado' (regra antiga mantida)
         bancoTipoInicial = item.diaSemana === 'DOM' || item.ehFeriado ? 'feriado' : 'normal'
       }
 
@@ -1001,13 +1008,22 @@ cronAdd('ponto_gerar_folhas_ciclo_diario', '0 9 * * *', () => {
     }
 
     const isLojaShopping = lojaInfo.local_tipo === 'Loja de Shopping'
+    // FASE 2 (v0.0.979, vigência 14/12/26): na 5x2 o FERIADO é o ÚNICO dia com
+    // 100% — domingo de loja de RUA é dia COMUM, igual ao shopping. A 12/36
+    // (escala_5x2 false/vazio) mantém a regra antiga de rua intacta.
+    const escala5x2Loja = Boolean(lojaInfo.escala_5x2)
 
     for (let d = 0; d < datasCiclo.length; d++) {
       const item = datasCiclo[d]
       let bancoTipoInicial = 'normal'
-      if (isLojaShopping) {
+      if (escala5x2Loja) {
+        // 5x2: só feriado é banco 'feriado' (100%), rua e shopping iguais
+        bancoTipoInicial = item.ehFeriado ? 'feriado' : 'normal'
+      } else if (isLojaShopping) {
+        // 12/36 Shopping: domingo trabalhado é dia COMUM (normal), só feriado é 100%
         bancoTipoInicial = item.ehFeriado ? 'feriado' : 'normal'
       } else {
+        // 12/36 Rua: domingos e feriados vão para banco 'feriado' (regra antiga mantida)
         bancoTipoInicial = item.diaSemana === 'DOM' || item.ehFeriado ? 'feriado' : 'normal'
       }
 

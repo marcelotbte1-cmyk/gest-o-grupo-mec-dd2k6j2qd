@@ -681,11 +681,15 @@ export async function criarFolhaPonto(dados: {
     console.warn('Não foi possível verificar folha do mês anterior:', e)
   }
 
-  // Carrega loja atuante para verificar se é loja de shopping
+  // Carrega loja atuante para verificar se é loja de shopping e a escala (5x2)
   let isLojaShopping = false
+  let escala5x2Loja = false
   try {
     const lojaAtuante = await pb.collection('lojas').getOne<Loja>(lojaAtuanteId)
     isLojaShopping = lojaAtuante?.local_tipo === 'Loja de Shopping'
+    // FASE 2 (v0.0.979): na 5x2 o FERIADO é o único dia com 100% — domingo de
+    // loja de RUA é dia comum, igual ao shopping (12/36 não muda).
+    escala5x2Loja = resolverEscala5x2Loja(lojaAtuante)
   } catch (errLoja) {
     console.warn('Não foi possível carregar local_tipo da loja:', errLoja)
   }
@@ -767,11 +771,17 @@ export async function criarFolhaPonto(dados: {
 
   // Criar os lançamentos diários vazios
   for (const item of datasGrade) {
-    const bancoTipoInicial = isLojaShopping
-      ? item.ehFeriado
-        ? 'feriado'
-        : 'normal'
-      : item.diaSemana === 'DOM' || item.ehFeriado
+    // FASE 2 (v0.0.979): 5x2 — só FERIADO vai para banco 'feriado' (100%),
+    // domingo de rua é dia comum; 12/36 mantém a regra antiga de rua.
+    const bancoTipoInicial = !escala5x2Loja
+      ? isLojaShopping
+        ? item.ehFeriado
+          ? 'feriado'
+          : 'normal'
+        : item.diaSemana === 'DOM' || item.ehFeriado
+          ? 'feriado'
+          : 'normal'
+      : item.ehFeriado
         ? 'feriado'
         : 'normal'
 

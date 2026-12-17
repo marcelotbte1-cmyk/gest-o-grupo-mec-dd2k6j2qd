@@ -591,13 +591,31 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(resShopping.saldoNormalMinutos).toBe(-60) // 6h20 trabalhadas (380m) - prevista 7h20 (440m) = -60m
     expect(resShopping.saldoFeriadoMinutos).toBe(0)
 
-    // Para loja de rua, domingo continua banco "feriado"
+    // Para loja de rua na 12/36 (normalização do legado: default vira 12/36),
+    // domingo continua banco "feriado" (regra antiga da rua mantida)
     const resRua = recalcularEValidarGrade(lancamentos, '8h', false, null, [
       { id: 'c1', loja_id: 'l1', ano: 2026, data: '2026-10-04', nome_campanha: 'Especial' },
     ])
     expect(resRua.lancamentosAtualizados[0].banco_tipo).toBe('feriado')
     expect(resRua.saldoFeriadoMinutos).not.toBe(0)
     expect(resRua.saldoNormalMinutos).toBe(0)
+
+    // FASE 2 (v0.0.979): na 5x2, domingo trabalhado em loja de RUA é dia COMUM —
+    // banco normal, saldo compõe saldoNormalMinutos (igual ao shopping)
+    const resRua5x2 = recalcularEValidarGrade(
+      lancamentos,
+      '8h',
+      false,
+      null,
+      [{ id: 'c1', loja_id: 'l1', ano: 2026, data: '2026-10-04', nome_campanha: 'Especial' }],
+      false,
+      false,
+      undefined,
+      '5x2',
+    )
+    expect(resRua5x2.lancamentosAtualizados[0].banco_tipo).toBe('normal')
+    expect(resRua5x2.saldoNormalMinutos).toBe(-60)
+    expect(resRua5x2.saldoFeriadoMinutos).toBe(0)
   })
 
   it('para loja de shopping, feriado trabalhado vai para banco feriado 100%', () => {
@@ -702,6 +720,7 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
       saida: '14:30', // 4h trabalhadas (240m)
     }
 
+    // 12/36 (default normalizado): regra antiga da rua mantida
     const resultado = recalcularEValidarGrade(
       [domingoTrabalhadoCurto],
       '8h',
@@ -711,12 +730,72 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     )
     const lanc = resultado.lancamentosAtualizados[0]
     expect(lanc.banco_tipo).toBe('feriado')
+
+    // FASE 2 (v0.0.979): na 5x2, domingo de rua é dia COMUM —
+    // banco normal, prevista 7h20 (440min), 4h trabalhadas geram DÉBITO de 3h20
+    const resultado5x2 = recalcularEValidarGrade(
+      [domingoTrabalhadoCurto],
+      '8h',
+      false,
+      null,
+      campanhas,
+      false,
+      false,
+      undefined,
+      '5x2',
+    )
+    const lanc5x2 = resultado5x2.lancamentosAtualizados[0]
+    expect(lanc5x2.banco_tipo).toBe('normal')
+    expect(lanc5x2.jornada_prevista_minutos).toBe(440)
+    expect(lanc5x2.horas_trabalhadas_minutos).toBe(240)
+    expect(lanc5x2.credito_minutos).toBe(0)
+    expect(lanc5x2.debito_minutos).toBe(200)
+    expect(lanc5x2.saldo_dia_minutos).toBe(-200)
+    expect(resultado5x2.saldoFeriadoMinutos).toBe(0)
+    expect(resultado5x2.saldoNormalMinutos).toBe(-200)
     expect(lanc.jornada_prevista_minutos).toBe(0)
     expect(lanc.horas_trabalhadas_minutos).toBe(240)
     expect(lanc.credito_minutos).toBe(240)
     expect(lanc.debito_minutos).toBe(0)
     expect(lanc.saldo_dia_minutos).toBe(240)
     expect(resultado.saldoFeriadoMinutos).toBe(240)
+    expect(resultado.saldoNormalMinutos).toBe(0)
+  })
+
+  it('FASE 2: na 5x2, FERIADO trabalhado em loja de RUA continua 100% (banco feriado, prevista 0, crédito integral)', () => {
+    const feriadoRua: PontoLancamentoDiario = {
+      id: 'fer_rua',
+      folha_id: 'f1',
+      data: '2026-10-12',
+      dia_semana: 'SEG',
+      dia_ordem: 17,
+      eh_feriado: true,
+      nome_feriado: 'Nossa Senhora Aparecida',
+      eh_folga: false,
+      tipo_dia: 'trabalho',
+      entrada: '10:00',
+      intervalo1_saida: '14:00',
+      intervalo1_retorno: '15:00',
+      saida: '19:00', // 8h trabalhadas (480min)
+    }
+
+    const resultado = recalcularEValidarGrade(
+      [feriadoRua],
+      '8h',
+      false,
+      null,
+      [],
+      false,
+      false,
+      undefined,
+      '5x2',
+    )
+    const lanc = resultado.lancamentosAtualizados[0]
+    expect(lanc.banco_tipo).toBe('feriado')
+    expect(lanc.jornada_prevista_minutos).toBe(0)
+    expect(lanc.credito_minutos).toBe(480)
+    expect(lanc.saldo_dia_minutos).toBe(480)
+    expect(resultado.saldoFeriadoMinutos).toBe(480)
     expect(resultado.saldoNormalMinutos).toBe(0)
   })
 

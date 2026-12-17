@@ -558,6 +558,7 @@ export function AssinaturaFolhaPontoPublica() {
           </div>
           <div>
             {isLojaShopping ? 'Saldo Feriados (100%): ' : 'Saldo Domingos/Feriados (100%): '}
+            {/* FASE 2 (v0.0.979): na 5x2 só feriado gera 100% também em loja de rua; o rótulo é o nome do banco, não a regra do dia */}
             <strong className="font-mono text-indigo-700">
               {minutosParaHora(folha.saldo_feriado_minutos || 0, true)}
             </strong>
