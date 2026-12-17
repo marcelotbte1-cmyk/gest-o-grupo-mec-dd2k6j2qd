@@ -378,9 +378,12 @@ export function ehDomingo5x2(dataIso: string): boolean {
   return ehDomingoIso(dataIso)
 }
 
-/** Semana seg–dom que contém a data ISO: retorna {inicio,fim} em YYYY-MM-DD. */
+/** Semana seg–dom que contém a data ISO: retorna {inicio,fim} em YYYY-MM-DD.
+ *  Aceita também datetime ('YYYY-MM-DDTHH:mm:ss...' ou 'YYYY-MM-DD HH:mm'),
+ *  truncando o sufixo de hora antes de validar — data vazia/inválida devolve
+ *  null e TODO chamador trata (nunca lança). */
 export function semanaSegDomDe(dataIso: string): { inicio: string; fim: string } | null {
-  const partes = (dataIso || '').split('-')
+  const partes = (dataIso || '').split(/[T\s]/)[0].split('-')
   if (partes.length < 3) return null
   const d = new Date(Date.UTC(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]), 12))
   // GUARDA de formatação (não altera cálculo): data inválida/vazia não pode
@@ -425,17 +428,25 @@ export function validarRegrasSemanais5x2(
       .trim()
       .toLowerCase() === 'feminino'
 
-  for (const [_, dias] of semanas) {
+  for (const [inicioSemana, dias] of semanas) {
     const folgas = dias.filter((d) => d.eh_folga || d.tipo_dia === 'folga_semanal')
     if (folgas.length < FOLGAS_SEMANAIS_5X2) {
       const alvo = dias[0]
       if (alvo) {
+        // Rótulo da semana: usa a CHAVE do agrupamento (inicio ISO já calculado e
+        // validado) — NUNCA recalcula a semana a partir de alvo.data bruto, que
+        // pode carregar sufixo de hora (ex.: '2026-12-15T03:00:00.000Z') e
+        // devolver null → 'a semana de undefined exige 2 folgas'. Fallback: as
+        // datas reais dos dias da semana; se nada for determinável, omite o
+        // trecho em vez de imprimir 'undefined'.
+        const semAlvo = semanaSegDomDe(inicioSemana)
+        const inicioFmt =
+          (semAlvo?.inicio || '').split('-').reverse().join('/') ||
+          (alvo.data || '').split(/[T\s]/)[0].split('-').reverse().join('/')
+        const trechoSemana = inicioFmt ? ` a semana de ${inicioFmt}` : ' a semana'
         avisos.push({
           dia: alvo,
-          mensagem: `Escala 5x2: a semana de ${semanaSegDomDe(alvo.data || '')
-            ?.inicio.split('-')
-            .reverse()
-            .join('/')} exige 2 folgas (encontradas: ${folgas.length}).`,
+          mensagem: `Escala 5x2:${trechoSemana} exige 2 folgas (encontradas: ${folgas.length}).`,
         })
         void DIAS_SEMANA_5X2
       }
