@@ -584,6 +584,16 @@ export function recalcularEValidarGrade(
     const inconsistencias: PontoInconsistencia[] = []
 
     const dataApenas = clone.data ? clone.data.split(/[T\s]/)[0] : ''
+    // NORMALIZAÇÃO DE DATA (bug do autosave em TODAS as folhas): a data pode
+    // chegar do banco com sufixo de hora ('2026-12-15T03:00:00.000Z') e esse
+    // valor BRUTO fluía para fora do motor — chave de Map/comparador/agrupamento
+    // semanal e a própria linha devolvida ao chamador (autosave, saldos,
+    // alertasEscalaPorDia) recebiam a data com hora. Grava de volta na linha a
+    // parte só da data (YYYY-MM-DD), com guarda de validade: mesmo dia, sem
+    // mudar regra, motor de escala, saldos nem bloqueios.
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dataApenas)) {
+      clone.data = dataApenas
+    }
     const ehDomingo = clone.dia_semana === 'DOM'
     const ehFeriado = Boolean(clone.eh_feriado)
     const ehDomingoOuFeriado = ehDomingo || ehFeriado
