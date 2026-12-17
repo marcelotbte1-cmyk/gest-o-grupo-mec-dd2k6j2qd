@@ -953,6 +953,136 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(resultado.temBloqueio7Dias).toBe(false)
   })
 
+  it('FASE 2b: dois domingos seguidos trabalhados geram alerta domingo sim/domingo não citando a data', () => {
+    // Domingos 13/12 e 20/12/2026, ambos TRABALHADOS: o segundo (20/12) quebra
+    // a alternância — alerta amarelo no dia 20/12, com a data; alerta em
+    // alertaFolgas5x2 e alertasEscalaPorDia; NÃO bloqueia nem gera vermelho.
+    const dom13: PontoLancamentoDiario = {
+      id: 'dom13',
+      folha_id: 'f1',
+      data: '2026-12-13',
+      dia_semana: 'DOM',
+      dia_ordem: 18,
+      tipo_dia: 'trabalho',
+      eh_folga: false,
+      entrada: '09:00',
+      saida: '17:00',
+    }
+    const dom20: PontoLancamentoDiario = {
+      id: 'dom20',
+      folha_id: 'f1',
+      data: '2026-12-20',
+      dia_semana: 'DOM',
+      dia_ordem: 25,
+      tipo_dia: 'trabalho',
+      eh_folga: false,
+      entrada: '09:00',
+      saida: '17:00',
+    }
+
+    const res = recalcularEValidarGrade(
+      [dom13, dom20],
+      '8h',
+      true,
+      null,
+      [],
+      false,
+      false,
+      undefined,
+      '5x2',
+    )
+
+    const mensagens = res.alertaFolgas5x2.filter((m) => m.includes('Domingo sim/domingo não'))
+    expect(mensagens.length).toBe(1)
+    expect(mensagens[0]).toContain('20/12')
+
+    const porDia = res.alertasEscalaPorDia['2026-12-20'] || []
+    expect(porDia.some((m) => m.includes('Domingo sim/domingo não') && m.includes('20/12'))).toBe(
+      true,
+    )
+    // Nada no domingo anterior (a quebra é acusada no segundo)
+    expect(
+      (res.alertasEscalaPorDia['2026-12-13'] || []).some((m) => m.includes('Domingo sim')),
+    ).toBe(false)
+
+    // Aviso amarelo: sem inconsistência vermelha nova de domingo
+    const incDom20 = res.lancamentosAtualizados[1].inconsistencias || []
+    expect(incDom20.some((i) => i.tipo === 'bloqueio_7_dias')).toBe(false)
+  })
+
+  it('FASE 2b: domingos alternados (um trabalhado, um de folga) NÃO geram alerta', () => {
+    const dom13: PontoLancamentoDiario = {
+      id: 'dom13',
+      folha_id: 'f1',
+      data: '2026-12-13',
+      dia_semana: 'DOM',
+      dia_ordem: 18,
+      tipo_dia: 'trabalho',
+      eh_folga: false,
+      entrada: '09:00',
+      saida: '17:00',
+    }
+    const dom20: PontoLancamentoDiario = {
+      id: 'dom20',
+      folha_id: 'f1',
+      data: '2026-12-20',
+      dia_semana: 'DOM',
+      dia_ordem: 25,
+      tipo_dia: 'folga_semanal',
+      eh_folga: true,
+    }
+
+    const res = recalcularEValidarGrade(
+      [dom13, dom20],
+      '8h',
+      true,
+      null,
+      [],
+      false,
+      false,
+      undefined,
+      '5x2',
+    )
+    expect(res.alertaFolgas5x2.filter((m) => m.includes('Domingo sim/domingo não')).length).toBe(0)
+  })
+
+  it('FASE 2b: dois domingos seguidos de folga também quebram a alternância', () => {
+    const dom13: PontoLancamentoDiario = {
+      id: 'dom13',
+      folha_id: 'f1',
+      data: '2026-12-13',
+      dia_semana: 'DOM',
+      dia_ordem: 18,
+      tipo_dia: 'folga_semanal',
+      eh_folga: true,
+    }
+    const dom20: PontoLancamentoDiario = {
+      id: 'dom20',
+      folha_id: 'f1',
+      data: '2026-12-20',
+      dia_semana: 'DOM',
+      dia_ordem: 25,
+      tipo_dia: 'folga_semanal',
+      eh_folga: true,
+    }
+
+    const res = recalcularEValidarGrade(
+      [dom13, dom20],
+      '8h',
+      true,
+      null,
+      [],
+      false,
+      false,
+      undefined,
+      '5x2',
+    )
+    const mensagens = res.alertaFolgas5x2.filter((m) => m.includes('Domingo sim/domingo não'))
+    expect(mensagens.length).toBe(1)
+    expect(mensagens[0]).toContain('20/12')
+    expect(mensagens[0]).toContain('de folga')
+  })
+
   it('deve formatar data DD/MM/AA sem artefatos de hora (item 1)', () => {
     // Caso clássico do PocketBase retornado com espaço ou T
     expect(formatarDataDDMMAA('2026-10-26 00:00:00.000Z')).toBe('26/10/26')

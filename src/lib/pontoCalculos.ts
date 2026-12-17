@@ -401,7 +401,10 @@ export function semanaSegDomDe(dataIso: string): { inicio: string; fim: string }
  * Regras da semana seg–dom da escala 5x2 sobre a grade:
  * - 2 folgas OBRIGATÓRIAS dentro da semana seg–dom;
  * - máximo 5 dias diretos (6º dia direto é bloqueio);
- * - mulheres: folga obrigatória em DOMINGOS alternados (domingo sim, domingo não).
+ * - DOMINGO SIM / DOMINGO NÃO (FASE 2b): o padrão de domingos deve ALTERNAR —
+ *   um domingo trabalhado, o próximo de folga. Dois domingos seguidos
+ *   trabalhados ou dois seguidos de folga geram alerta citando a data do
+ *   domingo que quebra o padrão.
  * Retorna os avisos (severidade 'aviso' — alerta amarelo) para anexar na grade.
  */
 export function validarRegrasSemanais5x2(
@@ -423,10 +426,7 @@ export function validarRegrasSemanais5x2(
     semanas.set(sem.inicio, lista)
   }
 
-  const mulher =
-    String(sexoColaborador || '')
-      .trim()
-      .toLowerCase() === 'feminino'
+  void sexoColaborador
 
   for (const [inicioSemana, dias] of semanas) {
     const folgas = dias.filter((d) => d.eh_folga || d.tipo_dia === 'folga_semanal')
@@ -451,28 +451,44 @@ export function validarRegrasSemanais5x2(
         void DIAS_SEMANA_5X2
       }
     }
-    if (mulher) {
-      const domingos = dias.filter((d) => ehDomingo5x2(d.data || ''))
-      const domFolga = domingos.filter((d) => d.eh_folga || d.tipo_dia === 'folga_semanal')
-      const domTrab = domingos.filter(
-        (d) =>
-          d.tipo_dia === 'trabalho' &&
-          !d.eh_folga &&
-          ((d.horas_trabalhadas_minutos || 0) > 0 || (d.entrada && d.saida)),
-      )
-      // "domingo sim, domingo não": em semanas com domingo trabalhado E domingo
-      // do ciclo anterior trabalhado, exige folga — simplificação: se houver
-      // domingo trabalhado nesta semana e a semana anterior também teve, avisa.
-      if (domFolga.length === 0 && domTrab.length > 0) {
-        const alvo = domTrab[0]
-        avisos.push({
-          dia: alvo,
-          mensagem:
-            'Escala 5x2 (mulher): domingo sim, domingo não — esta semana exige domingo de folga.',
-        })
-      }
-    }
   }
+
+  // DOMINGO SIM / DOMINGO NÃO (FASE 2b): compara cada domingo com o domingo
+  // anterior da grade (ambos PRESENTES na folha). Estado de cada domingo:
+  // 'folga' (eh_folga/tipo folga_semanal) ou 'trabalhado' (batidas/horas) —
+  // domingo sem marcação definível (em branco/aguardando) NÃO participa, para
+  // não acusar quebra onde ainda não há informação. Dois domingos consecutivos
+  // no MESMO estado quebram a alternância: avisa no SEGUNDO deles, citando a
+  // data (DD/MM) — alerta amarelo, sem bloquear o salvamento.
+  const domingosOrdenados = [...lancamentos]
+    .filter((d) => ehDomingo5x2(d.data || ''))
+    .sort((a, b) =>
+      String(a.data).split(/[T\s]/)[0].localeCompare(String(b.data).split(/[T\s]/)[0]),
+    )
+  const estadoDomingo = (d: PontoLancamentoDiario): 'folga' | 'trabalhado' | null => {
+    if (d.eh_folga || d.tipo_dia === 'folga_semanal') return 'folga'
+    if (
+      d.tipo_dia === 'trabalho' &&
+      !d.eh_folga &&
+      ((d.horas_trabalhadas_minutos || 0) > 0 || (d.entrada && d.saida))
+    ) {
+      return 'trabalhado'
+    }
+    return null
+  }
+  for (let i = 1; i < domingosOrdenados.length; i++) {
+    const anterior = estadoDomingo(domingosOrdenados[i - 1])
+    const atual = estadoDomingo(domingosOrdenados[i])
+    if (!anterior || !atual || anterior !== atual) continue
+    const dataDom = String(domingosOrdenados[i].data).split(/[T\s]/)[0]
+    const partes = dataDom.split('-')
+    const dataFmt = partes.length >= 3 ? `${partes[2]}/${partes[1]}` : dataDom
+    avisos.push({
+      dia: domingosOrdenados[i],
+      mensagem: `Domingo sim/domingo não: o domingo ${dataFmt} quebra o padrão alternado (dois domingos seguidos ${atual === 'trabalhado' ? 'trabalhados' : 'de folga'}).`,
+    })
+  }
+
   return avisos
 }
 
@@ -1122,7 +1138,8 @@ export function recalcularEValidarGrade(
   }
 
   // ALERTAS DE ESCALA: na 5x2, avisos das regras semanais (2 folgas obrigatórias
-  // na semana seg–dom, máx. 5 dias diretos, domingo sim/domingo não para mulheres);
+  // na semana seg–dom, máx. 5 dias diretos) + FASE 2b: padrão de domingos
+  // alternado (domingo sim/domingo não) para TODOS os colaboradores da 5x2;
   // na 12/36, avisos das janelas de 2 semanas (7 jornadas de 12h = 84h por janela).
   const alertaFolgas5x2 =
     escalaEfetiva === '5x2'
