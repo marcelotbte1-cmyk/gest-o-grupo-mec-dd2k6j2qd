@@ -1100,6 +1100,9 @@ export interface PontoInconsistencia {
   severidade: 'vermelho' | 'bloqueio' | 'info' | 'aviso'
 }
 
+/** FASE 2c: destino do FERIADO TRABALHADO — escolha do usuário, sem efeito no motor nesta parte. */
+export type FeriadoOpcaoPonto = 'folga_extra' | 'pagar_100'
+
 export type TipoDiaPonto =
   | 'trabalho'
   | 'folga'
@@ -1142,6 +1145,8 @@ export interface PontoLancamentoDiario {
   inconsistencias?: PontoInconsistencia[]
   justificativa?: string
   preenchido_em?: string
+  /** FASE 2c: destino do feriado trabalhado (escolha do usuário; motor muda na parte 2). */
+  feriado_opcao?: FeriadoOpcaoPonto | '' | null
   correcao_solicitada?: boolean
   correcao_obs?: string
   reaberto_ate?: string

@@ -812,6 +812,7 @@ export async function criarFolhaPonto(dados: {
       dia_ordem: item.diaOrdem,
       eh_feriado: item.ehFeriado,
       nome_feriado: item.nomeFeriado || '',
+      feriado_opcao: 'pagar_100',
       tipo_dia: tipoDiaInicial,
       eh_folga: ehFolgaInicial, // sugestão inicial: domingo como folga
       entrada: '',
@@ -1040,6 +1041,7 @@ export async function salvarGradePonto(
               horas_compensar_minutos: item.horas_compensar_minutos || 0,
               eh_feriado: Boolean(item.eh_feriado),
               nome_feriado: item.nome_feriado || '',
+              feriado_opcao: item.feriado_opcao || 'pagar_100',
               eh_folga: tipoDiaNormalizado === 'folga',
               entrada: item.entrada || '',
               intervalo1_saida: item.intervalo1_saida || '',

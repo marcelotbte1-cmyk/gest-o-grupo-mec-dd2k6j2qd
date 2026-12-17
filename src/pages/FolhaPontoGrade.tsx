@@ -51,6 +51,7 @@ import type {
   Loja,
   StatusFolhaPonto,
   TipoJornadaPonto,
+  FeriadoOpcaoPonto,
 } from '@/types'
 import {
   obterFolhaPonto,
@@ -1530,6 +1531,26 @@ export function FolhaPontoGrade() {
     })
   }
 
+  // FASE 2c — REGRA 3 (PARTE 1): escolha do destino do FERIADO TRABALHADO
+  // ('folga_extra' = compensar com folga extra além das 2 semanais;
+  // 'pagar_100' = pagar as horas a 100%). A escolha é SÓ armazenada/exibida
+  // nesta parte — o motor (pontoCalculos.ts), saldos, banco de horas e
+  // validações de folga NÃO mudam; o efeito no cálculo vem na parte 2.
+  // Entra pelo mesmo fluxo dos demais campos do dia: muda o estado, o autosave
+  // (coalescing por registro) grava via lote/individual.
+  const handleAlterarFeriadoOpcao = (index: number, valor: FeriadoOpcaoPonto) => {
+    if (!podeEditar) return
+    if (desabilitarCampoDia(index)) {
+      toast.error(mensagemBloqueioDia(index), { duration: 6000 })
+      return
+    }
+    setLancamentos((prev) => {
+      const novos = [...prev]
+      novos[index] = { ...novos[index], feriado_opcao: valor }
+      return novos
+    })
+  }
+
   // Ação de Arquivar Folha (Passo Final do RH)
   const handleArquivarFolha = async () => {
     if (!folha) return
@@ -2943,6 +2964,34 @@ export function FolhaPontoGrade() {
                             </button>
                           )}
                         </div>
+                        {/* FASE 2c — PARTE 1: seletor SÓ no dia FERIADO TRABALHADO
+                            (eh_feriado e tipo trabalho): destino das horas — folga
+                            extra (compensar) ou pagamento a 100%. Outros tipos de dia
+                            NÃO mostram o seletor. Salva pelo autosave (feriado_opcao). */}
+                        {item.eh_feriado &&
+                          !item.eh_folga &&
+                          (item.tipo_dia || 'trabalho') === 'trabalho' && (
+                            <select
+                              value={item.feriado_opcao || 'pagar_100'}
+                              disabled={!podeEditar || desabilitarCampoDia(index)}
+                              title={
+                                desabilitarCampoDia(index)
+                                  ? motivoDiaTrancado(index) || 'Dia bloqueado'
+                                  : 'Destino das horas do feriado trabalhado'
+                              }
+                              aria-label={`Destino das horas do feriado de ${dataFormatadaDDMMAA}`}
+                              onChange={(e) =>
+                                handleAlterarFeriadoOpcao(
+                                  index,
+                                  e.target.value as FeriadoOpcaoPonto,
+                                )
+                              }
+                              className="mt-0.5 block h-5 w-full max-w-[108px] text-[10px] font-medium bg-white border border-indigo-300 rounded px-0.5 text-indigo-900 print:hidden focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                            >
+                              <option value="folga_extra">Folga extra (compensar)</option>
+                              <option value="pagar_100">Pagar 100%</option>
+                            </select>
+                          )}
                       </td>
                       {/* Seletor do Tipo do Dia */}
                       <td className="py-0.5 px-0.5 text-center print:py-0">

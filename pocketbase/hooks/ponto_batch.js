@@ -100,6 +100,7 @@ routerAdd('POST', '/backend/v1/ponto/batch', (e) => {
         'horas_compensar_minutos',
         'eh_feriado',
         'nome_feriado',
+        'feriado_opcao',
         'eh_folga',
         'entrada',
         'intervalo1_saida',
