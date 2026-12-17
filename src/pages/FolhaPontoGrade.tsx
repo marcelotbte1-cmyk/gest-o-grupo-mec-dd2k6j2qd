@@ -684,6 +684,20 @@ export function FolhaPontoGrade() {
     indicesBloqueados7Dias.includes(index) ||
     diaForaJanela(index) ||
     diaFuturoOuFerias(index)
+  // FASE 2d (REGRA 4): o bloqueio de lançamento de HORAS futuras continua, mas a
+  // coluna 'tipo de dia' (Trabalho/Folga semanal/Folga extra etc.) fica
+  // editável antecipadamente em dias futuros do mês — a escala pode ser
+  // preenchida antes. Férias, dia fora da janela de contrato e bloqueio de 7
+  // dias continuam travando o tipo também; dias passados seguem como estavam.
+  const tipoDiaEditavel = (index: number) => {
+    if (!podeEditar) return false
+    if (diaForaJanela(index)) return false
+    if (indicesBloqueados7Dias.includes(index)) return false
+    const lanc = lancamentos[index]
+    if (diaEmFerias(lanc?.data || '', periodosFerias)) return false
+    if (diaFuturo(lanc?.data || '')) return true
+    return !diaTrancado(index)
+  }
   const motivoBloqueio7Dias = (index: number) =>
     indicesBloqueados7Dias.includes(index)
       ? 'BLOQUEIO ABSOLUTO: 7º dia consecutivo sem folga — este dia não pode ser salvo até que seja inserida a folga devida.'
@@ -1366,7 +1380,7 @@ export function FolhaPontoGrade() {
       )
       return
     }
-    if (desabilitarCampoDia(index)) {
+    if (!tipoDiaEditavel(index)) {
       toast.error(mensagemBloqueioDia(index), { duration: 6000 })
       return
     }
@@ -1432,7 +1446,11 @@ export function FolhaPontoGrade() {
       )
       return
     }
-    if (desabilitarCampoDia(index)) {
+    // FASE 2d (REGRA 4): a coluna 'tipo de dia' pode ser editada antecipadamente
+    // em dias futuros do mês (escala da loja preenchida antes) — batidas/horas
+    // continuam bloqueadas nesses dias (desabilitarCampoDia segue no time input
+    // e o hook ponto_bloqueio.js revalida no servidor).
+    if (!tipoDiaEditavel(index)) {
       toast.error(mensagemBloqueioDia(index), { duration: 6000 })
       return
     }
@@ -1684,7 +1702,7 @@ export function FolhaPontoGrade() {
   // Confirmação do diálogo de Falta Justificada por Horas (Item 2)
   const handleConfirmarAtestado = () => {
     if (indexDiaAtestado === null) return
-    if (desabilitarCampoDia(indexDiaAtestado)) {
+    if (!tipoDiaEditavel(indexDiaAtestado)) {
       toast.error(mensagemBloqueioDia(indexDiaAtestado), { duration: 6000 })
       setModalAtestadoAberto(false)
       setIndexDiaAtestado(null)
@@ -2934,8 +2952,8 @@ export function FolhaPontoGrade() {
                               ? 'folga_semanal'
                               : item.tipo_dia || (item.eh_folga ? 'folga_semanal' : 'trabalho')
                           }
-                          disabled={!podeEditar || desabilitarCampoDia(index)}
-                          title={desabilitarCampoDia(index) ? motivoDiaTrancado(index) : undefined}
+                          disabled={!podeEditar || !tipoDiaEditavel(index)}
+                          title={!tipoDiaEditavel(index) ? motivoDiaTrancado(index) : undefined}
                           onChange={(e) => handleAlterarTipoDia(index, e.target.value as any)}
                           className="h-6 print:h-4 w-full max-w-[108px] print:max-w-[80px] text-[10.5px] print:text-[8.5px] font-medium bg-white border border-slate-300 rounded px-0.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-slate-400"
                         >
@@ -2966,6 +2984,7 @@ export function FolhaPontoGrade() {
                               })
                               setModalAtestadoAberto(true)
                             }}
+                            disabled={!tipoDiaEditavel(index)}
                             className="block text-[10px] text-indigo-700 hover:underline mt-0.5 truncate max-w-[114px] mx-auto text-left font-medium"
                             title={`${item.tipo_atestado || 'Atestado'} (${minutosParaHora(item.horas_justificadas_minutos || 0)} just.) ${item.atestado_referencia || ''}`}
                           >
@@ -3244,7 +3263,13 @@ export function FolhaPontoGrade() {
                                     title={motivoDiaTrancado(index)}
                                   >
                                     <Lock className="w-3 h-3 shrink-0 mt-0.5 text-slate-500" />
-                                    <span>Dia trancado</span>
+                                    <span>
+                                      {diaFuturo(item.data || '') &&
+                                      tipoDiaEditavel(index) &&
+                                      !item.eh_folga
+                                        ? 'Dia futuro: só preenche batidas quando chegar o dia'
+                                        : 'Dia trancado'}
+                                    </span>
                                   </div>
                                 )}
 
