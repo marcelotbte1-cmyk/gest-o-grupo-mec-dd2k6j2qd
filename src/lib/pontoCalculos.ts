@@ -398,6 +398,17 @@ export function semanaSegDomDe(dataIso: string): { inicio: string; fim: string }
 }
 
 /**
+ * FASE 2c (regra 3, parte 2): dia de FERIADO TRABALHADO cujo feriado_opcao é
+ * 'folga_extra' vira FOLGA EXTRA no motor — conta como folga nas regras semanais
+ * da 5x2 (não acusa excesso de dias) e não exige jornada naquele dia (saldo 0).
+ * A opção 'pagar_100' (default) mantém o dia no cálculo normal do feriado
+ * trabalhado com hora diferenciada (banco 'feriado', 100%).
+ */
+export function ehFolgaExtraFeriadoDe(item: PontoLancamentoDiario): boolean {
+  return Boolean(item.eh_feriado) && !item.eh_folga && item.feriado_opcao === 'folga_extra'
+}
+
+/**
  * Regras da semana seg–dom da escala 5x2 sobre a grade:
  * - 2 folgas OBRIGATÓRIAS dentro da semana seg–dom;
  * - máximo 5 dias diretos (6º dia direto é bloqueio);
@@ -429,7 +440,13 @@ export function validarRegrasSemanais5x2(
   void sexoColaborador
 
   for (const [inicioSemana, dias] of semanas) {
-    const folgas = dias.filter((d) => d.eh_folga || d.tipo_dia === 'folga_semanal')
+    // FASE 2c (regra 3, parte 2): dia de FERIADO TRABALHADO com escolha
+    // 'folga_extra' entra como folga EXTRA — além das 2 semanais obrigatórias.
+    // A semana com essa folga extra deixa de acusar "exige 2 folgas" (a folga
+    // extra soma na contagem) e o dia não é exigido como jornada (já é folga).
+    const folgas = dias.filter(
+      (d) => d.eh_folga || d.tipo_dia === 'folga_semanal' || ehFolgaExtraFeriadoDe(d),
+    )
     if (folgas.length < FOLGAS_SEMANAIS_5X2) {
       const alvo = dias[0]
       if (alvo) {
@@ -765,6 +782,23 @@ export function recalcularEValidarGrade(
       return clone
     }
 
+    // (A.2) FASE 2c — FERIADO TRABALHADO com escolha 'folga_extra' (regra 3, parte 2):
+    // o feriado trabalhado vira FOLGA EXTRA — além das 2 folgas semanais
+    // obrigatórias. A jornada daquele dia NÃO é exigida: sem batidas exigidas,
+    // sem débito, sem saldo, sem inconsistências (tipo_dia continua 'trabalho' e
+    // eh_folga continua false, preservando a escolha gravada).
+    if (ehFolgaExtraFeriadoDe(clone)) {
+      clone.horas_trabalhadas_minutos = 0
+      clone.horas_justificadas_minutos = 0
+      clone.jornada_prevista_minutos = 0
+      clone.credito_minutos = 0
+      clone.debito_minutos = 0
+      clone.saldo_dia_minutos = 0
+      clone.horas_compensar_minutos = 0
+      clone.inconsistencias = []
+      return clone
+    }
+
     // (B) FALTA JUSTIFICADA POR HORAS (Item 2 do pacote)
     // Permite abono parcial ou integral por horas (ex: 4h trabalhadas + 4h justificadas = 8h completas).
     // Se horas_justificadas_minutos não estiver definido, o padrão é o dia todo (previstaPadrao).
@@ -1074,9 +1108,12 @@ export function recalcularEValidarGrade(
 
   for (let i = 0; i < atualizados.length; i++) {
     const item = atualizados[i]
+    // FASE 2c: feriado com 'folga_extra' é folga — reinicia a contagem de dias
+    // diretos como qualquer folga.
     const trabalhou =
       item.tipo_dia === 'trabalho' &&
       !item.eh_folga &&
+      !ehFolgaExtraFeriadoDe(item) &&
       ((item.horas_trabalhadas_minutos || 0) > 0 || (item.entrada && item.saida))
 
     if (trabalhou) {

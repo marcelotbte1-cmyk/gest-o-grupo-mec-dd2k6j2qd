@@ -1201,4 +1201,126 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(resultado.saldoNormalMinutos).toBe(-480)
     expect(resultado.saldoFeriadoMinutos).toBe(-480)
   })
+
+  it('FASE 2c: feriado trabalhado com feriado_opcao folga_extra = folga extra (saldo 0, sem débito, sem inconsistência, conta como folga na semana 5x2)', () => {
+    // Feriado TRABALHADO (batidas reais) com escolha 'folga_extra':
+    // a folga entra ALÉM das 2 semanais — o dia não exige jornada (saldo 0,
+    // sem débito) e a semana NÃO acusa "exige 2 folgas" com apenas 1 folga
+    // semanal marcada.
+    const feriadoFolgaExtra: PontoLancamentoDiario = {
+      id: 'fer_fe',
+      folha_id: 'f1',
+      data: '2026-10-12',
+      dia_semana: 'SEG',
+      dia_ordem: 17,
+      eh_feriado: true,
+      nome_feriado: 'Nossa Senhora Aparecida',
+      tipo_dia: 'trabalho',
+      eh_folga: false,
+      feriado_opcao: 'folga_extra',
+      entrada: '10:00',
+      intervalo1_saida: '14:00',
+      intervalo1_retorno: '15:00',
+      saida: '19:00',
+    }
+    // Mesma semana seg–dom (05/10 a 11/10? não — 12/10 é seg da semana 12–18).
+    // Companheira de semana: QUARTA 14/10 como ÚNICA folga semanal.
+    const folgaSemanal: PontoLancamentoDiario = {
+      id: 'fs1',
+      folha_id: 'f1',
+      data: '2026-10-14',
+      dia_semana: 'QUA',
+      dia_ordem: 19,
+      tipo_dia: 'folga_semanal',
+      eh_folga: true,
+    }
+
+    const resultado = recalcularEValidarGrade(
+      [feriadoFolgaExtra, folgaSemanal],
+      '8h',
+      true,
+      null,
+      [],
+      false,
+      false,
+      undefined,
+      '5x2',
+    )
+    const lanc = resultado.lancamentosAtualizados[0]
+
+    // (a) Folga extra: jornada NÃO exigida — saldo 0, sem débito/crédito
+    expect(lanc.horas_trabalhadas_minutos).toBe(0)
+    expect(lanc.jornada_prevista_minutos).toBe(0)
+    expect(lanc.credito_minutos).toBe(0)
+    expect(lanc.debito_minutos).toBe(0)
+    expect(lanc.saldo_dia_minutos).toBe(0)
+    expect(lanc.horas_compensar_minutos).toBe(0)
+    expect(lanc.inconsistencias || []).toHaveLength(0)
+    // Preserva a escolha gravada
+    expect(lanc.feriado_opcao).toBe('folga_extra')
+    // Semanas sem alerta de folgas (1 semanal + 1 extra = 2)
+    expect(resultado.alertaFolgas5x2.filter((m) => m.includes('exige 2 folgas'))).toHaveLength(0)
+    expect(resultado.saldoFeriadoMinutos).toBe(0)
+    expect(resultado.saldoNormalMinutos).toBe(0)
+    expect(resultado.temBloqueio7Dias).toBe(false)
+  })
+
+  it('FASE 2c: feriado trabalhado com feriado_opcao pagar_100 (default) mantém hora diferenciada de feriado (100%)', () => {
+    // Mesma batida do teste de folga_extra, mas com a escolha 'pagar_100':
+    // o dia segue no cálculo NORMAL do feriado trabalhado — banco 'feriado',
+    // jornada prevista 0, crédito integral, saldo +480 no banco de feriados.
+    const feriadoPagar: PontoLancamentoDiario = {
+      id: 'fer_p100',
+      folha_id: 'f1',
+      data: '2026-10-12',
+      dia_semana: 'SEG',
+      dia_ordem: 17,
+      eh_feriado: true,
+      nome_feriado: 'Nossa Senhora Aparecida',
+      tipo_dia: 'trabalho',
+      eh_folga: false,
+      feriado_opcao: 'pagar_100',
+      entrada: '10:00',
+      intervalo1_saida: '14:00',
+      intervalo1_retorno: '15:00',
+      saida: '19:00',
+    }
+
+    const comOpcao = recalcularEValidarGrade(
+      [feriadoPagar],
+      '8h',
+      true,
+      null,
+      [],
+      false,
+      false,
+      undefined,
+      '5x2',
+    )
+    const lancOpcao = comOpcao.lancamentosAtualizados[0]
+    expect(lancOpcao.banco_tipo).toBe('feriado')
+    expect(lancOpcao.jornada_prevista_minutos).toBe(0)
+    expect(lancOpcao.credito_minutos).toBe(480)
+    expect(lancOpcao.saldo_dia_minutos).toBe(480)
+    expect(comOpcao.saldoFeriadoMinutos).toBe(480)
+
+    // SEM a opção gravada (registros antigos): comportamento idêntico ao default
+    const { feriado_opcao, ...semOpcao } = feriadoPagar
+    void feriado_opcao
+    const sem = recalcularEValidarGrade(
+      [semOpcao as PontoLancamentoDiario],
+      '8h',
+      true,
+      null,
+      [],
+      false,
+      false,
+      undefined,
+      '5x2',
+    )
+    expect(sem.lancamentosAtualizados[0].banco_tipo).toBe('feriado')
+    expect(sem.lancamentosAtualizados[0].credito_minutos).toBe(480)
+    expect(sem.lancamentosAtualizados[0].saldo_dia_minutos).toBe(480)
+    expect(sem.saldoFeriadoMinutos).toBe(480)
+  })
 })
