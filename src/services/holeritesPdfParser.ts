@@ -85,9 +85,13 @@ const chaveMês = (palavra: string): string => {
  *  1. título 'Folha Mensal — <Mês> de <Ano>' (fonte certa, existe em toda folha);
  *  2. 'Folha Mensal ... mm/aaaa';
  *  3. rótulo 'Competência: mm/aaaa';
- *  4. mm/aaaa solto;
- *  5. '<Mês> de <aaaa>' genérico.
- * Datas de admissão/desenho da página não podem vencer o título.
+ *  4. '<Mês> de <Ano>' do bloco de identificação ('13o. Integral Dezembro de
+ *     2026', 'Adiantamento Dezembro de 2026');
+ *  5. mm/aaaa solto.
+ * A expressão '<Mês> de <Ano>' vem ANTES do mm/aaaa solto porque nas folhas de
+ * 13º/adiantamento NÃO há título 'Folha Mensal' — e o primeiro mm/aaaa do texto
+ * é a data de ADMISSÃO ('Admissão: 20/11/2025' gravava competência 2025-11,
+ * bug de nov/2026: Joyce, Mariana, Joice). Nunca extrair competência da admissão.
  */
 export function extrairCompetenciaDeTexto(s: string): string {
   const t = String(s || '')
@@ -104,15 +108,16 @@ export function extrairCompetenciaDeTexto(s: string): string {
   const mRot = /Compet[êe]nci[ai][^0-9]{0,10}(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})/i.exec(t)
   if (mRot) return `${mRot[2]}-${String(parseInt(mRot[1], 10)).padStart(2, '0')}`
 
-  const mMes = /\b(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})\b/.exec(t)
-  if (mMes) return `${mMes[2]}-${String(parseInt(mMes[1], 10)).padStart(2, '0')}`
-
-  const reNome = /([A-Za-zÀ-ü]{3,})\s*(?:de)?\s*[\s/-]*(20\d{2})/g
+  const reMesAno = /\b([A-Za-zÀ-ü]{3,})\s*(?:de)?\s*[\s/-]*(20\d{2})\b/g
   let m: RegExpExecArray | null
-  while ((m = reNome.exec(t)) !== null) {
+  while ((m = reMesAno.exec(t)) !== null) {
     const mm = chaveMês(m[1])
     if (mm) return `${m[2]}-${mm}`
   }
+
+  const mMes = /\b(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})\b/.exec(t)
+  if (mMes) return `${mMes[2]}-${String(parseInt(mMes[1], 10)).padStart(2, '0')}`
+
   return ''
 }
 

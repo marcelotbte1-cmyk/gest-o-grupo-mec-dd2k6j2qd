@@ -66,6 +66,31 @@ describe('holeritesPdfParser - Funções de Parsing e Heurísticas', () => {
     expect(extrairCompetenciaDeTexto('09/2025')).toBe('2025-09')
   })
 
+  it('extrairCompetenciaDeTexto NUNCA lê a data de admissão (bug 13º/adiantamento)', () => {
+    // Bloco de identificação real dos PDFs de 13º/adiantamento (sem título
+    // 'Folha Mensal'): '13o. Integral Dezembro de 2026' + 'Admissão: ...'
+    // colado ao cargo, com a admissão ANTES do '<Mês> de <Ano>' no texto.
+    const recibo13o = `
+      CHOCOCENTRO COMERCIO DE PRODUTOS ALIMENTICIOS LTDA ME
+      15.380.688/0001-50CNPJ: CC: 162
+      BEATRIZ AMANDA ANTUNES PIRES Nome do Funcionário CBO 521110
+      13o. Integral Dezembro de 2026
+      GERAL Mensalista Admissão: 21/01/2025ATENDENTE
+    `
+    // '20/11/2025' solto NÃO pode vencer 'Dezembro de 2026' (bug: 2025-11)
+    const reciboAdiantamento = `
+      RIMADOCE COMERCIO DE PRODUTOS ALIMENTICIOS LTDA ME
+      24.703.991/0001-37CNPJ: CC: 125
+      JOICE APARECIDA MOREIRA Nome do Funcionário CBO 513435
+      Adiantamento Dezembro de 2026
+      GERAL Mensalista Admissão: 01/11/2021ATENDENTE
+    `
+    expect(extrairCompetenciaDeTexto(recibo13o)).toBe('2026-12')
+    expect(extrairCompetenciaDeTexto(reciboAdiantamento)).toBe('2026-12')
+    // Sem '<Mês> de <Ano>' e sem rótulo: mm/aaaa solto continua válido
+    expect(extrairCompetenciaDeTexto('RECIBO DE PAGAMENTO 09/2025')).toBe('2025-09')
+  })
+
   it('extrairMetadadosPaginaHolerite captura dados de texto simulado', () => {
     const sample = `
       CHOCOCENTRO COMERCIO DE PRODUTOS ALIMENTICIOS LTDA - ME
