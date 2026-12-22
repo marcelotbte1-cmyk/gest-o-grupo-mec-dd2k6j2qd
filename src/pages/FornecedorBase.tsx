@@ -10,7 +10,7 @@
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileSpreadsheet, FileText, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react'
+import { FileSpreadsheet, FileText, Pencil, Plus, ShieldCheck, Store, Trash2 } from 'lucide-react'
 import { exportarPlanilhaCaixa, parteLojaNoArquivo } from '@/lib/exportacaoCaixa'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
