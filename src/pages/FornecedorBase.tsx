@@ -10,7 +10,7 @@
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileSpreadsheet, FileText, Pencil, ShieldCheck, Trash2 } from 'lucide-react'
+import { FileSpreadsheet, FileText, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import { exportarPlanilhaCaixa, parteLojaNoArquivo } from '@/lib/exportacaoCaixa'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
@@ -19,14 +19,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import {
   Dialog,
   DialogContent,
@@ -41,7 +33,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import CabecalhoOrdenavel, { type EstadoOrdenacao } from '@/components/CabecalhoOrdenavel'
+import CabecalhoOrdenavel, {
+  alternarOrdenacao,
+  type EstadoOrdenacao,
+} from '@/components/CabecalhoOrdenavel'
 import ModalFornecedoresBase from '@/components/pixFornecedor/ModalFornecedoresBase'
 import {
   CartoesResumoLivro,
@@ -212,65 +207,70 @@ export default function FornecedorBase({ lojaId }: Props) {
     [valores, competencia],
   )
 
-  // Saldo recalculado linha a linha: entra a partir do saldo inicial do mês e
-  // acompanha cada lançamento (entrada soma, saída subtrai). Com filtro de
-  // fornecedor, o saldo do livro de referência é usado para as linhas não
-  // filtradas (o cartão continua refletindo o livro completo).
+  // Saldo recalculado linha a linha na MESMA ordem usada na exibição: a grade
+  // ordena por DATA (asc por padrão, desempate estável created asc — igual ao
+  // sort 'data,created' da Caixinha) e o saldo acompanha exatamente essa ordem,
+  // então dois lançamentos na mesma data nunca trocam de saldo entre si.
+  // Com filtro de fornecedor, o saldo continua partindo do saldo inicial do
+  // livro (os cartões refletem o livro completo).
   const linhasComSaldo = useMemo(() => {
-    const porId = new Map((livro?.linhas ?? []).map((l) => [l.id, l]))
-    let corrente = livro?.saldoInicial ?? 0
-    const montadas = valoresCompetencia.map((v) => {
-      const doLivro = porId.get(v.id)
-      if (!filtroFornecedor || filtroFornecedor === 'todos') {
-        if (doLivro) corrente = doLivro.saldo
-        return { registro: v, saldo: doLivro?.saldo ?? corrente }
-      }
-      corrente += (v.tipo === 'entrada' ? 1 : -1) * (Number(v.valor) || 0)
-      return { registro: v, saldo: corrente }
-    })
-    if (!ordem) return montadas
-    const fator = ordem.direcao === 'asc' ? 1 : -1
-    const copia = [...montadas]
-    copia.sort((a, b) => {
-      const va = a.registro
-      const vb = b.registro
-      switch (ordem.campo) {
-        case 'data':
-          return (
-            fator *
-            String(va.data || va.mes || '').localeCompare(String(vb.data || vb.mes || ''), 'pt-BR')
-          )
-        case 'fornecedor':
-          return fator * va.fornecedor.localeCompare(vb.fornecedor, 'pt-BR')
-        case 'entrada':
-          return (
-            fator *
-            ((va.tipo === 'entrada' ? Number(va.valor) || 0 : 0) -
-              (vb.tipo === 'entrada' ? Number(vb.valor) || 0 : 0))
-          )
-        case 'saida':
-          return (
-            fator *
-            ((va.tipo === 'entrada' ? 0 : Number(va.valor) || 0) -
-              (vb.tipo === 'entrada' ? 0 : Number(vb.valor) || 0))
-          )
-        case 'saldo':
-          return fator * (a.saldo - b.saldo)
-        case 'recibo':
-          return (
-            fator *
-            String(va.numero_recibo_debito || '').localeCompare(
-              String(vb.numero_recibo_debito || ''),
+    if (!valoresCompetencia.length) return []
+    const campo = ordem?.campo && ordem.campo !== 'saldo' ? ordem.campo : null
+    const direcao = ordem?.direcao === 'desc' ? 'desc' : 'asc'
+    const fator = direcao === 'asc' ? 1 : -1
+    const dataChave = (v: RegistroValorCompleto) => String(v.data || `${v.mes}-01`).slice(0, 10)
+    const ordenadas = [...valoresCompetencia].sort((a, b) => {
+      if (campo) {
+        let cmp = 0
+        switch (campo) {
+          case 'data':
+            cmp = dataChave(a).localeCompare(dataChave(b))
+            break
+          case 'fornecedor':
+            cmp = a.fornecedor.localeCompare(b.fornecedor, 'pt-BR')
+            break
+          case 'entrada':
+            cmp =
+              (a.tipo === 'entrada' ? Number(a.valor) || 0 : 0) -
+              (b.tipo === 'entrada' ? Number(b.valor) || 0 : 0)
+            break
+          case 'saida':
+            cmp =
+              (a.tipo === 'entrada' ? 0 : Number(a.valor) || 0) -
+              (b.tipo === 'entrada' ? 0 : Number(b.valor) || 0)
+            break
+          case 'recibo':
+            cmp = String(a.numero_recibo_debito || '').localeCompare(
+              String(b.numero_recibo_debito || ''),
               'pt-BR',
               { numeric: true },
             )
-          )
-        default:
-          return 0
+            break
+          default:
+            cmp = 0
+        }
+        if (cmp !== 0) return cmp * fator
       }
+      // Desempate estável idêntico entre cálculo e grade: DATA asc, created asc
+      const cmpData = dataChave(a).localeCompare(dataChave(b))
+      if (cmpData !== 0) return cmpData
+      return (
+        String(a.created || '').localeCompare(String(b.created || '')) ||
+        String(a.id || '').localeCompare(String(b.id || ''))
+      )
     })
-    return copia
-  }, [valoresCompetencia, livro, filtroFornecedor, ordem])
+    let corrente = livro?.saldoInicial ?? 0
+    const montadas = ordenadas.map((v) => {
+      corrente =
+        Math.round((corrente + (v.tipo === 'entrada' ? 1 : -1) * (Number(v.valor) || 0)) * 100) /
+        100
+      return { registro: v, saldo: corrente }
+    })
+    if (ordem?.campo === 'saldo') {
+      return montadas.sort((a, b) => fator * (a.saldo - b.saldo))
+    }
+    return montadas
+  }, [valoresCompetencia, livro, ordem])
 
   const abrirNovoValor = () => {
     setEditandoValor(null)
@@ -529,226 +529,365 @@ export default function FornecedorBase({ lojaId }: Props) {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="space-y-5 max-w-full mx-auto pb-20 px-2 sm:px-4">
+      {/* Header Linear sem badges (formato Caixinha) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-3">
         <div>
-          <h2 className="text-lg font-semibold uppercase">Fornecedor</h2>
-          <p className="text-sm text-muted-foreground">
-            Livro de fornecedores por loja — entradas somam, saídas subtraem, saldo recalculado
-            linha a linha; auditoria e fechamento de competência pelo Financeiro.
+          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+            <FileText className="w-5 h-5 text-amber-600" />
+            Livro de Fornecedor — Débito e Crédito por Loja
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            MÊS REF • DATA • DESCRIÇÃO • ENTRADA • SAÍDA • Nº RECIBO DÉBITO • SALDO (recalculado
+            linha a linha na ordem exibida)
           </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Seletor de Loja (igual ao da Caixinha) */}
           {mostrarSeletorLoja && (
-            <div className="mt-2 flex items-center gap-2">
-              <Label htmlFor="fornecedor-loja" className="text-xs uppercase text-muted-foreground">
-                Loja
-              </Label>
-              <Select value={lojaEfetivaId} onValueChange={setLojaSelecionadaId}>
-                <SelectTrigger id="fornecedor-loja" className="w-44" aria-label="Selecionar loja">
-                  <SelectValue placeholder="Loja" />
-                </SelectTrigger>
-                <SelectContent>
-                  {lojasComModulo.map((l) => (
-                    <SelectItem key={l.id} value={l.id}>
-                      {l.nome || l.codigo}
+            <select
+              value={lojaEfetivaId}
+              aria-label="Selecionar Loja"
+              onChange={(e) => setLojaSelecionadaId(e.target.value)}
+              className="h-8 px-2.5 rounded border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+            >
+              {lojasComModulo.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.codigo} — {l.nome}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {isFinanceiro && (
+            <Select onValueChange={(mes) => reabrirCompetenciaAgora(mes)}>
+              <SelectTrigger className="h-8 w-56 text-xs" aria-label="Reabrir competência">
+                <SelectValue placeholder="Reabrir competência" />
+              </SelectTrigger>
+              <SelectContent>
+                {Array.from(mesesFechados)
+                  .sort()
+                  .map((mes) => (
+                    <SelectItem key={mes} value={mes}>
+                      Reabrir {mes.split('-')[1]}/{mes.split('-')[0]}
                     </SelectItem>
                   ))}
-                </SelectContent>
-              </Select>
-            </div>
+              </SelectContent>
+            </Select>
           )}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={handleExportarPlanilha}>
-            <FileSpreadsheet className="mr-1.5 h-4 w-4" aria-hidden="true" /> Exportar planilha
+
+          <Button
+            variant="outline"
+            onClick={handleExportarPlanilha}
+            size="sm"
+            className="h-8 text-xs text-slate-700 hover:bg-slate-100 font-semibold"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />
+            Exportar planilha
           </Button>
+
           {isFinanceiro && (
-            <>
-              <Button variant="outline" onClick={() => setDialogFechamento(true)}>
-                Fechar Competência
-              </Button>
-              {mesesFechados.size > 0 && (
-                <Select onValueChange={(mes) => reabrirCompetenciaAgora(mes)}>
-                  <SelectTrigger className="w-56" aria-label="Reabrir competência">
-                    <SelectValue placeholder="Reabrir competência" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Array.from(mesesFechados)
-                      .sort()
-                      .map((mes) => (
-                        <SelectItem key={mes} value={mes}>
-                          Reabrir {mes.split('-')[1]}/{mes.split('-')[0]}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setDialogFechamento(true)}
+              className="h-8 text-xs text-slate-700 hover:bg-slate-100 font-semibold"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />
+              Fechar Competência
+            </Button>
           )}
-          <Button variant="outline" onClick={() => setModalBaseAberto(true)}>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setModalBaseAberto(true)}
+            className="h-8 text-xs text-slate-700 hover:bg-slate-100 font-semibold"
+          >
+            <Store className="w-3.5 h-3.5 mr-1.5" />
             Base de Fornecedores
           </Button>
-          <Button onClick={abrirNovoValor}>Novo Lançamento</Button>
+
+          <Button
+            onClick={abrirNovoValor}
+            size="sm"
+            className="h-8 text-xs bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+          >
+            <Plus className="w-3.5 h-3.5 mr-1" />
+            Novo Lançamento
+          </Button>
         </div>
       </div>
 
+      {/* Cartões de resumo (formato Caixinha) */}
       {livro && <CartoesResumoLivro livro={livro} />}
 
       <AvisoLivroFornecedores />
 
-      <Card className="p-4">
-        <div className="flex flex-wrap gap-6">
-          <div>
-            <p className="text-xs uppercase text-muted-foreground">Competência</p>
-            <Input
-              type="month"
-              value={competencia}
-              onChange={(e) => setCompetencia(e.target.value)}
-              className="w-44"
-              aria-label="Competência (mês)"
-            />
+      {/* Filtros (formato Caixinha: cartão linear com selects compactos) */}
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+        <Card className="p-3 border-slate-200 shadow-sm bg-white">
+          <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+            Competência
+          </span>
+          <Input
+            type="month"
+            value={competencia}
+            onChange={(e) => setCompetencia(e.target.value)}
+            className="mt-1 h-8 text-xs font-mono"
+            aria-label="Competência (mês)"
+          />
+          <span className="text-[10px] text-slate-500 font-normal">Mês do livro em exibição</span>
+        </Card>
+        <Card className="p-3 border-slate-200 shadow-sm bg-white">
+          <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+            Fornecedores
+          </span>
+          <div className="text-xl font-bold font-mono text-slate-900">{fornecedores.length}</div>
+          <span className="text-[10px] text-slate-500 font-normal">
+            Banco único compartilhado L06 + L11
+          </span>
+        </Card>
+        <Card className="p-3 border-slate-200 shadow-sm bg-white">
+          <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+            Lançamentos
+          </span>
+          <div className="text-xl font-bold font-mono text-slate-800">
+            {valoresCompetencia.length}
           </div>
-          <div>
-            <p className="text-xs uppercase text-muted-foreground">Fornecedor</p>
-            <Select value={filtroFornecedor} onValueChange={setFiltroFornecedor}>
-              <SelectTrigger className="w-56" aria-label="Filtrar por fornecedor">
-                <SelectValue placeholder="Todos" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todos">Todos</SelectItem>
-                {fornecedores.map((f) => (
-                  <SelectItem key={f.id} value={f.nome}>
-                    {f.nome}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <p className="text-xs uppercase text-muted-foreground">Fornecedores</p>
-            <p className="text-xl font-semibold">{fornecedores.length}</p>
-          </div>
-          <div>
-            <p className="text-xs uppercase text-muted-foreground">Lançamentos</p>
-            <p className="text-xl font-semibold">{valoresCompetencia.length}</p>
-          </div>
+          <span className="text-[10px] text-slate-500 font-normal">Na competência selecionada</span>
+        </Card>
+        <Card className="p-3 border-slate-200 shadow-sm bg-white">
+          <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+            Filtrar Fornecedor
+          </span>
+          <select
+            value={filtroFornecedor}
+            onChange={(e) => setFiltroFornecedor(e.target.value)}
+            aria-label="Filtrar por fornecedor"
+            className="mt-1 h-6 w-full px-1 rounded border border-slate-200 bg-white font-mono text-[11px]"
+          >
+            <option value="todos">Todos ({valoresCompetencia.length})</option>
+            {fornecedores.map((f) => (
+              <option key={f.id} value={f.nome}>
+                {f.nome}
+              </option>
+            ))}
+          </select>
+        </Card>
+      </div>
+
+      {/* Tabela Oficial de Fornecedor (formato Caixinha) */}
+      <Card className="border-slate-200 shadow-sm overflow-hidden">
+        <CardHeader className="p-3 border-b border-slate-200 bg-slate-50/80 flex flex-row items-center justify-between">
+          <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-2">
+            <FileSpreadsheet className="w-4 h-4 text-amber-600" />
+            Livro de Fornecedor — {lojaEfetiva?.codigo} ({linhasComSaldo.length}{' '}
+            {linhasComSaldo.length === 1 ? 'linha' : 'linhas'})
+          </CardTitle>
+          {filtroFornecedor !== 'todos' && (
+            <span className="text-xs text-slate-600 font-mono">
+              Filtro ativo: <strong>{filtroFornecedor}</strong>
+            </span>
+          )}
+        </CardHeader>
+
+        <div className="overflow-x-auto max-h-[650px]">
+          <table className="w-full text-xs text-left border-collapse">
+            <thead className="bg-slate-100 text-slate-700 uppercase tracking-wider text-[10px] sticky top-0 z-10 border-b border-slate-200">
+              <tr>
+                <CabecalhoOrdenavel
+                  campo="mesRef"
+                  label="MÊS REF"
+                  ordenacao={ordem}
+                  onOrdenar={alternarOrdem}
+                  alinhamento="center"
+                  className="p-2.5 border-r border-slate-200 text-center w-24"
+                />
+                <CabecalhoOrdenavel
+                  campo="data"
+                  label="DATA"
+                  ordenacao={ordem}
+                  onOrdenar={alternarOrdem}
+                  alinhamento="center"
+                  className="p-2.5 border-r border-slate-200 text-center w-24"
+                />
+                <CabecalhoOrdenavel
+                  campo="fornecedor"
+                  label="DESCRIÇÃO"
+                  ordenacao={ordem}
+                  onOrdenar={alternarOrdem}
+                  className="p-2.5 border-r border-slate-200"
+                />
+                <CabecalhoOrdenavel
+                  campo="entrada"
+                  label="ENTRADA"
+                  ordenacao={ordem}
+                  onOrdenar={alternarOrdem}
+                  alinhamento="right"
+                  className="p-2.5 border-r border-slate-200 text-right w-28"
+                />
+                <CabecalhoOrdenavel
+                  campo="saida"
+                  label="SAÍDA"
+                  ordenacao={ordem}
+                  onOrdenar={alternarOrdem}
+                  alinhamento="right"
+                  className="p-2.5 border-r border-slate-200 text-right w-28"
+                />
+                <CabecalhoOrdenavel
+                  campo="recibo"
+                  label="Nº RECIBO DÉBITO"
+                  ordenacao={ordem}
+                  onOrdenar={alternarOrdem}
+                  alinhamento="center"
+                  className="p-2.5 border-r border-slate-200 text-center w-32"
+                />
+                <CabecalhoOrdenavel
+                  campo="saldo"
+                  label="SALDO"
+                  ordenacao={ordem}
+                  onOrdenar={alternarOrdem}
+                  alinhamento="right"
+                  className="p-2.5 border-r border-slate-200 text-right w-32 bg-slate-200/70 font-bold"
+                />
+                {podeAuditar && <th className="p-2.5 text-center w-20">AUDITORIA</th>}
+                <th className="p-2.5 text-center w-16">AÇÕES</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 font-mono">
+              {carregando ? (
+                <tr>
+                  <td
+                    colSpan={8 + (podeAuditar ? 1 : 0)}
+                    className="p-8 text-center text-slate-400"
+                  >
+                    Carregando livro de fornecedores...
+                  </td>
+                </tr>
+              ) : linhasComSaldo.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={8 + (podeAuditar ? 1 : 0)}
+                    className="p-8 text-center text-slate-400"
+                  >
+                    Nenhum lançamento na competência. Use Novo Lançamento.
+                  </td>
+                </tr>
+              ) : (
+                linhasComSaldo.map(({ registro: v, saldo }) => {
+                  const bloqueado = mesesFechados.has(v.mes) && !isFinanceiro
+                  const entrada = v.tipo === 'entrada' ? Number(v.valor) || 0 : 0
+                  const saida = v.tipo === 'entrada' ? 0 : Number(v.valor) || 0
+                  return (
+                    <tr key={v.id} className="hover:bg-slate-50 transition-colors">
+                      {/* MÊS REF */}
+                      <td className="p-2 border-r border-slate-200 text-center text-slate-700 font-sans">
+                        {mesRefCurto(v.mes)}
+                      </td>
+
+                      {/* DATA */}
+                      <td className="p-2 border-r border-slate-200 text-center text-slate-800 whitespace-nowrap">
+                        {v.data ? formatarDataBR(String(v.data).slice(0, 10)) : v.mes}
+                      </td>
+
+                      {/* DESCRIÇÃO (fornecedor + observação) */}
+                      <td className="p-2 border-r border-slate-200 text-slate-900 font-sans font-medium">
+                        {v.fornecedor}
+                        {v.observacao ? (
+                          <span className="block text-[10px] font-normal text-slate-500 italic">
+                            {v.observacao}
+                          </span>
+                        ) : null}
+                      </td>
+
+                      {/* ENTRADA */}
+                      <td className="p-2 border-r border-slate-200 text-right text-emerald-700 font-bold">
+                        {entrada ? formatarValorBR(entrada) : ''}
+                      </td>
+
+                      {/* SAÍDA */}
+                      <td className="p-2 border-r border-slate-200 text-right text-rose-600 font-semibold">
+                        {saida ? formatarValorBR(saida) : ''}
+                      </td>
+
+                      {/* Nº RECIBO DÉBITO */}
+                      <td className="p-2 border-r border-slate-200 text-center text-slate-700">
+                        {v.numero_recibo_debito || ''}
+                      </td>
+
+                      {/* SALDO CORRENTE RECALCULADO */}
+                      <td
+                        className={`p-2 border-r border-slate-200 text-right font-bold bg-slate-50/60 ${
+                          saldo < 0 ? 'text-rose-600' : 'text-slate-900'
+                        }`}
+                      >
+                        {formatarValorBR(saldo)}
+                      </td>
+
+                      {/* AUDITORIA */}
+                      {podeAuditar && (
+                        <td className="p-2 border-r border-slate-200 text-center">
+                          {v.auditado ? (
+                            <button
+                              type="button"
+                              onClick={() => alternarAuditoria(v)}
+                              disabled={processandoAuditoria === v.id}
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 hover:text-emerald-800"
+                              title={`Auditada em ${v.auditado_em ? formatarDataBR(v.auditado_em) : '—'} — clique para desauditar`}
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              Auditado
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => alternarAuditoria(v)}
+                              disabled={processandoAuditoria === v.id}
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:text-blue-900"
+                              title="Auditar e lançar no CMV"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              Auditar
+                            </button>
+                          )}
+                        </td>
+                      )}
+
+                      {/* AÇÕES */}
+                      <td className="p-1.5 text-center">
+                        <span className="inline-flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            aria-label={`Editar lançamento de ${v.fornecedor}`}
+                            disabled={bloqueado}
+                            onClick={() => abrirEdicaoValor(v)}
+                            className="p-1 text-slate-400 hover:text-slate-700 transition-colors disabled:opacity-40"
+                            title="Editar lançamento"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Excluir lançamento de ${v.fornecedor}`}
+                            disabled={bloqueado}
+                            onClick={() => excluirValor(v)}
+                            className="p-1 text-slate-400 hover:text-rose-600 transition-colors disabled:opacity-40"
+                            title="Excluir lançamento"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       </Card>
-
-      <div className="overflow-hidden rounded-md border">
-        <div className="flex items-center gap-2 bg-slate-800 px-4 py-2.5 text-white">
-          <FileText className="h-4 w-4" aria-hidden="true" />
-          <span className="text-sm font-semibold uppercase tracking-wide">
-            Livro de Fornecedor — {competencia.split('-')[1]}/{competencia.split('-')[0].slice(2)} (
-            {linhasComSaldo.length} {linhasComSaldo.length === 1 ? 'linha' : 'linhas'})
-          </span>
-        </div>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              {cabecalhoOrdenavel('mesRef', 'Mês Ref')}
-              {cabecalhoOrdenavel('data', 'Data')}
-              {cabecalhoOrdenavel('fornecedor', 'Descrição')}
-              {cabecalhoOrdenavel('entrada', 'Entrada/Crédito', true)}
-              {cabecalhoOrdenavel('saida', 'Saída/Débito', true)}
-              {cabecalhoOrdenavel('recibo', 'Nº Recibo Débito')}
-              {cabecalhoOrdenavel('saldo', 'Saldo', true)}
-              <TableHead className="text-center">Auditoria</TableHead>
-              <TableHead className="text-right">Ações</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {carregando ? (
-              <TableRow>
-                <TableCell colSpan={9} className="text-center text-muted-foreground">
-                  Carregando...
-                </TableCell>
-              </TableRow>
-            ) : linhasComSaldo.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={9} className="text-center text-muted-foreground">
-                  Nenhum lançamento na competência. Use Novo Lançamento.
-                </TableCell>
-              </TableRow>
-            ) : (
-              linhasComSaldo.map(({ registro: v, saldo }) => {
-                const bloqueado = mesesFechados.has(v.mes) && !isFinanceiro
-                const entrada = v.tipo === 'entrada' ? Number(v.valor) || 0 : 0
-                const saida = v.tipo === 'entrada' ? 0 : Number(v.valor) || 0
-                return (
-                  <TableRow key={v.id}>
-                    <TableCell className="text-center">{mesRefCurto(v.mes)}</TableCell>
-                    <TableCell>
-                      {v.data ? formatarDataBR(String(v.data).slice(0, 10)) : v.mes}
-                    </TableCell>
-                    <TableCell>
-                      <span className="font-medium">{v.fornecedor}</span>
-                      {v.observacao ? (
-                        <span className="block text-xs text-muted-foreground italic">
-                          {v.observacao}
-                        </span>
-                      ) : null}
-                    </TableCell>
-                    <TableCell className="text-right text-emerald-700">
-                      {entrada ? formatarValorBR(entrada) : ''}
-                    </TableCell>
-                    <TableCell className="text-right text-rose-600">
-                      {saida ? formatarValorBR(saida) : ''}
-                    </TableCell>
-                    <TableCell className="text-center text-slate-500">
-                      {v.numero_recibo_debito || ''}
-                    </TableCell>
-                    <TableCell
-                      className={`text-right font-semibold ${
-                        saldo < 0 ? 'text-rose-600' : 'text-slate-900'
-                      }`}
-                    >
-                      {saldo < 0 ? `-${formatarValorBR(Math.abs(saldo))}` : formatarValorBR(saldo)}
-                    </TableCell>
-                    <TableCell className="text-center">
-                      {podeAuditar ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-auto gap-1 px-2 py-1 text-blue-600 hover:text-blue-700"
-                          disabled={processandoAuditoria === v.id}
-                          onClick={() => alternarAuditoria(v)}
-                        >
-                          <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                          {v.auditado ? 'Desauditar' : 'Auditar'}
-                        </Button>
-                      ) : v.auditado ? (
-                        `Auditada em ${v.auditado_em ? formatarDataBR(v.auditado_em) : '—'}`
-                      ) : (
-                        'Pendente'
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Editar lançamento de ${v.fornecedor}`}
-                        disabled={bloqueado}
-                        onClick={() => abrirEdicaoValor(v)}
-                      >
-                        <Pencil className="h-4 w-4" aria-hidden="true" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Excluir lançamento de ${v.fornecedor}`}
-                        disabled={bloqueado}
-                        onClick={() => excluirValor(v)}
-                      >
-                        <Trash2 className="h-4 w-4 text-rose-600" aria-hidden="true" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                )
-              })
-            )}
-          </TableBody>
-        </Table>
-      </div>
 
       <Dialog open={dialogValor} onOpenChange={setDialogValor}>
         <DialogContent>
