@@ -260,9 +260,16 @@ export const Caixinha: React.FC = () => {
     }
   }, [lojaAtiva, lojasAutorizadas, lojaSelecionadaId])
 
-  // Busca loja atual
+  // Busca loja atual: a selecionada no filtro ou, quando em 'all', a loja
+  // ativa global (mesma régua dos cartões Saldo Inicial/Entradas/Saídas/Saldo
+  // Final e da barra 'Livro de Caixinha — MM/AA').
   const lojaAtual = useMemo(() => {
-    return lojasAutorizadas.find((l) => l.id === lojaSelecionadaId) || lojaAtiva || null
+    return (
+      lojasAutorizadas.find((l) => l.id === lojaSelecionadaId) ||
+      lojaAtiva ||
+      lojasAutorizadas[0] ||
+      null
+    )
   }, [lojasAutorizadas, lojaSelecionadaId, lojaAtiva])
 
   // Carrega movimentações da loja selecionada do banco de dados
@@ -427,22 +434,70 @@ export const Caixinha: React.FC = () => {
     [movimentos],
   )
 
-  // Saldo inicial da competência filtrada = saldo corrente do ÚLTIMO lançamento
+  // Competência exibida: o mês filtrado ou, em 'todos', o mês/ano atuais —
+  // mesma régua da barra 'Livro de Caixinha — MM/AA' do topo da página.
+  const competenciaExibida = useMemo(() => {
+    if (filtroMesRef !== 'todos') return filtroMesRef
+    const d = new Date()
+    return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(2)}`
+  }, [filtroMesRef])
+
+  // Saldo inicial da competência exibida = saldo corrente do ÚLTIMO lançamento
   // da competência ANTERIOR da mesma loja (ordem 'data,created' da consulta),
   // mesma lógica de livro sem fim do Fornecedor (saldo final vira saldo inicial).
+  // Com mês em 'todos' usa a competência do mês/ano atuais; com loja em 'all'
+  // usa a loja ativa global (mesma régua do novo lançamento manual).
+  const chaveMesRef = (ref: string): number => {
+    const [m, a] = String(ref || '').split('/')
+    const mm = Number(m)
+    const aa = Number(a)
+    return mm && aa ? aa * 12 + mm : NaN
+  }
+
   const saldoInicialCompetencia = useMemo(() => {
-    if (lojaSelecionadaId === 'all' || filtroMesRef === 'todos') return null
-    const [mes, ano] = String(filtroMesRef).split('/')
-    const mesNum = Number(mes)
-    const anoNum = Number(ano)
-    if (!mesNum || !anoNum) return null
-    const mesAnterior = mesNum === 1 ? 12 : mesNum - 1
-    const anoAnterior = mesNum === 1 ? anoNum - 1 : anoNum
-    const competenciaAnterior = `${String(mesAnterior).padStart(2, '0')}/${String(anoAnterior).padStart(2, '0')}`
-    const daAnterior = movimentos.filter((m) => m.mesRef === competenciaAnterior)
-    if (!daAnterior.length) return null
-    return { competenciaAnterior, saldo: daAnterior[daAnterior.length - 1].saldoCorrente || 0 }
-  }, [movimentos, filtroMesRef, lojaSelecionadaId])
+    const lojaRef = lojaSelecionadaId === 'all' ? lojaAtiva?.id || '' : lojaSelecionadaId
+    const chaveExibida = chaveMesRef(competenciaExibida)
+    if (!lojaRef || !chaveExibida) return null
+    // Livro sem fim: saldo inicial da competência exibida = acumulado de TODOS
+    // os lançamentos ANTERIORES a ela da MESMA loja (com loja em 'all' usa a
+    // loja ativa global — mesma régua do novo lançamento manual).
+    let acumulado = 0
+    let ultimaAnterior = ''
+    movimentos.forEach((m) => {
+      if ((m as any).loja_id !== lojaRef) return
+      const chave = chaveMesRef(m.mesRef)
+      if (!chave || chave >= chaveExibida) return
+      acumulado += (m.credito || 0) - (m.debito || 0)
+      if (m.mesRef && (!ultimaAnterior || chave > chaveMesRef(ultimaAnterior))) {
+        ultimaAnterior = m.mesRef
+      }
+    })
+    return {
+      competenciaAnterior: ultimaAnterior || competenciaExibida,
+      saldo: Math.round(acumulado * 100) / 100,
+    }
+  }, [movimentos, competenciaExibida, lojaSelecionadaId, lojaAtiva?.id])
+
+  // Entradas e saídas da competência EXIBIDA (cartões no formato Fornecedor:
+  // Saldo Inicial + Entradas − Saídas = Saldo Final da competência).
+  const totaisCompetencia = useMemo(() => {
+    let cred = 0
+    let deb = 0
+    movimentos.forEach((m) => {
+      if (m.mesRef !== competenciaExibida) return
+      cred += m.credito || 0
+      deb += m.debito || 0
+    })
+    return {
+      entradas: Math.round(cred * 100) / 100,
+      saidas: Math.round(deb * 100) / 100,
+    }
+  }, [movimentos, competenciaExibida])
+
+  const saldoInicialValor = Math.round((saldoInicialCompetencia?.saldo ?? 0) * 100) / 100
+  const saldoFinalCompetencia =
+    Math.round((saldoInicialValor + totaisCompetencia.entradas - totaisCompetencia.saidas) * 100) /
+    100
 
   // Abrir Modal de Auditoria/Enquadramento pelo Financeiro
   const abrirAuditoria = (m: LinhaCaixinhaItem) => {
@@ -940,32 +995,65 @@ export const Caixinha: React.FC = () => {
         </div>
       </div>
 
-      {/* Cards de Resumo Linear do Livro */}
+      {/* Barra de competência no topo (mesmo padrão do Fornecedor) + filtro de mês */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50/80 px-3 py-2">
+        <span className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-2">
+          <FileSpreadsheet className="w-4 h-4 text-amber-600" />
+          {`Livro de Caixinha — ${competenciaExibida}`}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="text-[10px] text-slate-500">Filtrar Mês:</span>
+          <select
+            value={filtroMesRef}
+            onChange={(e) => setFiltroMesRef(e.target.value)}
+            aria-label="Filtrar por mês de referência"
+            className="text-[11px] h-6 px-1 rounded border border-slate-200 bg-white font-mono"
+          >
+            <option value="todos">Todos ({movimentos.length})</option>
+            {listaMesesRef.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Barra de competência no topo (igual ao Fornecedor): 'Livro de Caixinha
+          — MM/AA' acima dos cartões, competência exibida */}
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+        <FileSpreadsheet className="w-4 h-4 text-amber-600" />
+        <span className="text-sm font-bold text-slate-900">
+          Livro de Caixinha — {competenciaExibida}
+        </span>
+        {lojaAtual?.codigo && (
+          <span className="text-xs font-semibold text-slate-500">({lojaAtual.codigo})</span>
+        )}
+      </div>
+
+      {/* Cartões de resumo (formato Fornecedor): Saldo Inicial, Entradas, Saídas
+          e Saldo Final da competência exibida (inicial + entradas − saídas) */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
         <Card className="p-3 border-slate-200 shadow-sm bg-white">
           <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-            {lojaSelecionadaId === 'all' ? 'Saldo Consolidado (Todas)' : 'Saldo Atual da Loja'}
+            Saldo Inicial
           </span>
           <div
             className={`text-xl font-bold font-mono ${
-              totais.saldoFinal < 0 ? 'text-rose-600' : 'text-slate-900'
+              saldoInicialValor < 0 ? 'text-rose-600' : 'text-slate-900'
             }`}
           >
-            {formatBRL(totais.saldoFinal)}
+            {formatBRL(saldoInicialValor)}
           </div>
           <span className="text-[10px] text-slate-500 font-normal">
-            {lojaSelecionadaId === 'all'
-              ? 'Todas as lojas autorizadas'
-              : `${lojaAtual?.codigo} — Crumb acumulado`}
+            Fechamento {saldoInicialCompetencia?.competenciaAnterior ?? '—'} da mesma loja
           </span>
         </Card>
 
         <Card className="p-3 border-slate-200 shadow-sm bg-white">
-          <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-            Total de Créditos (Entradas)
-          </span>
+          <span className="text-[10px] text-slate-400 uppercase font-semibold block">Entradas</span>
           <div className="text-xl font-bold font-mono text-emerald-700">
-            {formatBRL(totais.totalCredito)}
+            {formatBRL(totaisCompetencia.entradas)}
           </div>
           <span className="text-[10px] text-slate-500 font-normal">
             Sangrias do caixa, escritório e transf.
@@ -973,11 +1061,9 @@ export const Caixinha: React.FC = () => {
         </Card>
 
         <Card className="p-3 border-slate-200 shadow-sm bg-white">
-          <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-            Total de Débitos (Saídas)
-          </span>
+          <span className="text-[10px] text-slate-400 uppercase font-semibold block">Saídas</span>
           <div className="text-xl font-bold font-mono text-slate-800">
-            {formatBRL(totais.totalDebito)}
+            {formatBRL(totaisCompetencia.saidas)}
           </div>
           <span className="text-[10px] text-slate-500 font-normal">
             Despesas, VR, material, transporte
@@ -986,26 +1072,18 @@ export const Caixinha: React.FC = () => {
 
         <Card className="p-3 border-slate-200 shadow-sm bg-white">
           <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-            Lançamentos Registrados
+            Saldo Final
           </span>
-          <div className="text-xl font-bold font-mono text-slate-800">
-            {totais.totalLancamentos}
+          <div
+            className={`text-xl font-bold font-mono ${
+              saldoFinalCompetencia < 0 ? 'text-rose-600' : 'text-slate-900'
+            }`}
+          >
+            {formatBRL(saldoFinalCompetencia)}
           </div>
-          <div className="flex items-center gap-1.5 mt-0.5">
-            <span className="text-[10px] text-slate-500">Filtrar Mês:</span>
-            <select
-              value={filtroMesRef}
-              onChange={(e) => setFiltroMesRef(e.target.value)}
-              className="text-[11px] h-6 px-1 rounded border border-slate-200 bg-white font-mono"
-            >
-              <option value="todos">Todos ({movimentos.length})</option>
-              {listaMesesRef.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </div>
+          <span className="text-[10px] text-slate-500 font-normal">
+            Vira o saldo inicial do mês seguinte
+          </span>
         </Card>
       </div>
 
@@ -1139,6 +1217,11 @@ export const Caixinha: React.FC = () => {
                       destacada antes das entradas — mesma lógica do Fornecedor */}
                   {saldoInicialCompetencia && (
                     <tr className="bg-amber-50/70 font-semibold">
+                      {lojaSelecionadaId === 'all' && (
+                        <td className="p-2 border-r border-slate-200 text-center font-sans font-semibold text-slate-700">
+                          {lojaAtual?.codigo || '—'}
+                        </td>
+                      )}
                       <td
                         colSpan={1}
                         className="p-2 border-r border-slate-200 text-center text-slate-700 font-sans"
@@ -1151,6 +1234,7 @@ export const Caixinha: React.FC = () => {
                       >
                         SALDO INICIAL (fechamento {saldoInicialCompetencia.competenciaAnterior})
                       </td>
+                      <td className="p-2 border-r border-slate-200" />
                       <td className="p-2 border-r border-slate-200" />
                       <td className="p-2 border-r border-slate-200" />
                       {podeAuditar && <td className="p-2 border-r border-slate-200" />}
