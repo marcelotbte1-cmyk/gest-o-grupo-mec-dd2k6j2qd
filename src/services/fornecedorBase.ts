@@ -62,6 +62,7 @@ export interface RegistroValorConsolidado {
   observacao: string
   tipo?: string // 'entrada' | 'saida' (0277)
   data?: string // data do lançamento (0277)
+  numero_recibo_debito?: string // Nº recibo do débito (0503, igual ao Caixinha)
   status_pagamento?: string // 'pago' | 'a_pagar' (0283)
   pago_em?: string // data do pagamento (0283)
   pago_por?: string // usuário que marcou como pago (0283)
@@ -127,6 +128,7 @@ export interface LinhaValorImportada {
   observacao: string
   tipo?: string
   data?: string
+  numero_recibo_debito?: string
 }
 
 export interface ResultadoImportacaoFornecedor {
@@ -498,6 +500,8 @@ export async function salvarValorConsolidado(
     observacao: dados.observacao ?? '',
     tipo: dados.tipo === 'entrada' ? 'entrada' : 'saida',
     data: dados.data || `${mes}-01 00:00:00.000Z`,
+    // Nº recibo de débito (0503), igual ao Caixinha: só se aplica a SAÍDA
+    numero_recibo_debito: dados.tipo === 'entrada' ? '' : (dados.numero_recibo_debito ?? ''),
   }
   if (id) {
     await pb.collection(COLECAO_FORNECEDOR_VALORES).update(id, payload)

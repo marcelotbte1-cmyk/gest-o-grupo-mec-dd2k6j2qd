@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-17T23:01:50.980Z",
+  "generatedAt": "2026-12-22T00:49:39.301Z",
   "collections": [
     {
       "name": "users",
@@ -9430,6 +9430,12 @@
           "required": false,
           "system": false,
           "collectionRef": "users"
+        },
+        {
+          "name": "numero_recibo_debito",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": ["CREATE INDEX idx_fval_loja_mes ON fornecedor_valores (loja_atuante_id, mes)"]

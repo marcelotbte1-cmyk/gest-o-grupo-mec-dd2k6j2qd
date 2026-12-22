@@ -10,7 +10,7 @@
  * Texto linear, sem badges.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown, FileSpreadsheet } from 'lucide-react'
+import { FileSpreadsheet, FileText, Pencil, ShieldCheck, Trash2 } from 'lucide-react'
 import { exportarPlanilhaCaixa, parteLojaNoArquivo } from '@/lib/exportacaoCaixa'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/contexts/AuthContext'
@@ -18,15 +18,7 @@ import { capitalizarTitulo } from '@/lib/capitalizacao'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Card } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Table,
   TableBody,
@@ -35,6 +27,21 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import CabecalhoOrdenavel, { type EstadoOrdenacao } from '@/components/CabecalhoOrdenavel'
 import ModalFornecedoresBase from '@/components/pixFornecedor/ModalFornecedoresBase'
 import {
   CartoesResumoLivro,
@@ -67,8 +74,21 @@ interface Props {
   lojaId: string
 }
 
-// Colunas ordenáveis do cabeçalho da grade (clique alterna asc → desc → neutro).
-type ColunaOrdemFornecedor = 'data' | 'fornecedor' | 'entrada' | 'saida' | 'saldo' | 'pagamento'
+// Colunas ordenáveis do cabeçalho da grade (mesmas da Caixinha).
+type ColunaOrdemFornecedor =
+  | 'mesRef'
+  | 'data'
+  | 'fornecedor'
+  | 'entrada'
+  | 'saida'
+  | 'recibo'
+  | 'saldo'
+
+/** MÊS REF curto da grade: '2026-12' → '12/26' (formato do livro da Caixinha). */
+function mesRefCurto(mes: string): string {
+  const [ano, m] = String(mes || '').split('-')
+  return m && ano ? `${m}/${ano.slice(2)}` : String(mes || '—')
+}
 
 export default function FornecedorBase({ lojaId }: Props) {
   const { toast } = useToast()
@@ -125,6 +145,7 @@ export default function FornecedorBase({ lojaId }: Props) {
     fornecedor_nome: '',
     valor: '',
     observacao: '',
+    numero_recibo: '',
   })
   const [salvandoValor, setSalvandoValor] = useState(false)
   const [processandoAuditoria, setProcessandoAuditoria] = useState<string | null>(null)
@@ -136,46 +157,32 @@ export default function FornecedorBase({ lojaId }: Props) {
     `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`,
   )
 
-  // Ordenação do cabeçalho da grade: coluna ativa + direção (asc/desc).
-  const [ordem, setOrdem] = useState<{
-    col: ColunaOrdemFornecedor
-    dir: 'asc' | 'desc'
-  } | null>(null)
+  // Ordenação pelo cabeçalho, no formato do componente da Caixinha.
+  const [ordem, setOrdem] = useState<EstadoOrdenacao<ColunaOrdemFornecedor> | null>(null)
 
-  const alternarOrdem = (col: ColunaOrdemFornecedor) => {
+  const alternarOrdem = (col: ColunaOrdemFornecedor) =>
     setOrdem((atual) =>
-      atual?.col === col
-        ? atual.dir === 'asc'
-          ? { col, dir: 'desc' }
+      atual?.campo === col
+        ? atual.direcao === 'asc'
+          ? { campo: col, direcao: 'desc' }
           : null
-        : { col, dir: 'asc' },
+        : { campo: col, direcao: 'asc' },
     )
-  }
 
-  /** Cabeçalho clicável: alterna asc → desc → neutro e mostra o indicador. */
+  /** Cabeçalho clicável: componente da Caixinha (seta discreta, asc/desc). */
   const cabecalhoOrdenavel = (
     col: ColunaOrdemFornecedor,
     label: string,
     alinharDireita = false,
-  ) => {
-    const ativo = ordem?.col === col
-    const Icone = ativo ? (ordem.dir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown
-    return (
-      <TableHead className={alinharDireita ? 'text-right' : undefined}>
-        <button
-          type="button"
-          onClick={() => alternarOrdem(col)}
-          aria-label={`Ordenar por ${label}`}
-          className={`inline-flex items-center gap-1 uppercase text-xs font-medium ${
-            ativo ? 'text-foreground' : 'text-muted-foreground'
-          } hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
-        >
-          {label}
-          <Icone className="h-3 w-3" aria-hidden="true" />
-        </button>
-      </TableHead>
-    )
-  }
+  ) => (
+    <CabecalhoOrdenavel
+      campo={col}
+      label={label}
+      ordenacao={ordem}
+      onOrdenar={alternarOrdem}
+      alinhamento={alinharDireita ? 'right' : 'left'}
+    />
+  )
 
   const carregar = useCallback(async () => {
     if (!lojaEfetivaId) return
@@ -222,12 +229,12 @@ export default function FornecedorBase({ lojaId }: Props) {
       return { registro: v, saldo: corrente }
     })
     if (!ordem) return montadas
-    const fator = ordem.dir === 'asc' ? 1 : -1
+    const fator = ordem.direcao === 'asc' ? 1 : -1
     const copia = [...montadas]
     copia.sort((a, b) => {
       const va = a.registro
       const vb = b.registro
-      switch (ordem.col) {
+      switch (ordem.campo) {
         case 'data':
           return (
             fator *
@@ -249,11 +256,15 @@ export default function FornecedorBase({ lojaId }: Props) {
           )
         case 'saldo':
           return fator * (a.saldo - b.saldo)
-        case 'pagamento': {
-          const pagoA = situacaoPagamentoValor(va).pago ? 1 : 0
-          const pagoB = situacaoPagamentoValor(vb).pago ? 1 : 0
-          return fator * (pagoA - pagoB)
-        }
+        case 'recibo':
+          return (
+            fator *
+            String(va.numero_recibo_debito || '').localeCompare(
+              String(vb.numero_recibo_debito || ''),
+              'pt-BR',
+              { numeric: true },
+            )
+          )
         default:
           return 0
       }
@@ -269,6 +280,7 @@ export default function FornecedorBase({ lojaId }: Props) {
       fornecedor_nome: '',
       valor: '',
       observacao: '',
+      numero_recibo: '',
     })
     setDialogValor(true)
   }
@@ -289,6 +301,7 @@ export default function FornecedorBase({ lojaId }: Props) {
       fornecedor_nome: v.fornecedor,
       valor: String(v.valor ?? ''),
       observacao: v.observacao || '',
+      numero_recibo: v.numero_recibo_debito || '',
     })
     setDialogValor(true)
   }
@@ -321,6 +334,7 @@ export default function FornecedorBase({ lojaId }: Props) {
         observacao: formValor.observacao.trim(),
         tipo: formValor.tipo,
         data: formValor.data,
+        numero_recibo_debito: formValor.numero_recibo.trim(),
       })
       toast({ title: 'Lançamento salvo (nasce pago)' })
       setDialogValor(false)
@@ -620,30 +634,38 @@ export default function FornecedorBase({ lojaId }: Props) {
         </div>
       </Card>
 
-      <div className="rounded-md border">
+      <div className="overflow-hidden rounded-md border">
+        <div className="flex items-center gap-2 bg-slate-800 px-4 py-2.5 text-white">
+          <FileText className="h-4 w-4" aria-hidden="true" />
+          <span className="text-sm font-semibold uppercase tracking-wide">
+            Livro de Fornecedor — {competencia.split('-')[1]}/{competencia.split('-')[0].slice(2)} (
+            {linhasComSaldo.length} {linhasComSaldo.length === 1 ? 'linha' : 'linhas'})
+          </span>
+        </div>
         <Table>
           <TableHeader>
             <TableRow>
+              {cabecalhoOrdenavel('mesRef', 'Mês Ref')}
               {cabecalhoOrdenavel('data', 'Data')}
-              {cabecalhoOrdenavel('fornecedor', 'Fornecedor')}
-              {cabecalhoOrdenavel('entrada', 'Entrada', true)}
-              {cabecalhoOrdenavel('saida', 'Saída', true)}
+              {cabecalhoOrdenavel('fornecedor', 'Descrição')}
+              {cabecalhoOrdenavel('entrada', 'Entrada/Crédito', true)}
+              {cabecalhoOrdenavel('saida', 'Saída/Débito', true)}
+              {cabecalhoOrdenavel('recibo', 'Nº Recibo Débito')}
               {cabecalhoOrdenavel('saldo', 'Saldo', true)}
-              {cabecalhoOrdenavel('pagamento', 'Pagamento')}
-              <TableHead>Auditoria</TableHead>
+              <TableHead className="text-center">Auditoria</TableHead>
               <TableHead className="text-right">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {carregando ? (
               <TableRow>
-                <TableCell colSpan={8} className="text-center text-muted-foreground">
+                <TableCell colSpan={9} className="text-center text-muted-foreground">
                   Carregando...
                 </TableCell>
               </TableRow>
             ) : linhasComSaldo.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="text-center text-muted-foreground">
+                <TableCell colSpan={9} className="text-center text-muted-foreground">
                   Nenhum lançamento na competência. Use Novo Lançamento.
                 </TableCell>
               </TableRow>
@@ -654,11 +676,12 @@ export default function FornecedorBase({ lojaId }: Props) {
                 const saida = v.tipo === 'entrada' ? 0 : Number(v.valor) || 0
                 return (
                   <TableRow key={v.id}>
+                    <TableCell className="text-center">{mesRefCurto(v.mes)}</TableCell>
                     <TableCell>
                       {v.data ? formatarDataBR(String(v.data).slice(0, 10)) : v.mes}
                     </TableCell>
                     <TableCell>
-                      {v.fornecedor}
+                      <span className="font-medium">{v.fornecedor}</span>
                       {v.observacao ? (
                         <span className="block text-xs text-muted-foreground italic">
                           {v.observacao}
@@ -668,55 +691,55 @@ export default function FornecedorBase({ lojaId }: Props) {
                     <TableCell className="text-right text-emerald-700">
                       {entrada ? formatarValorBR(entrada) : ''}
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="text-right text-rose-600">
                       {saida ? formatarValorBR(saida) : ''}
+                    </TableCell>
+                    <TableCell className="text-center text-slate-500">
+                      {v.numero_recibo_debito || ''}
                     </TableCell>
                     <TableCell
                       className={`text-right font-semibold ${
                         saldo < 0 ? 'text-rose-600' : 'text-slate-900'
                       }`}
                     >
-                      {formatarValorBR(saldo)}
+                      {saldo < 0 ? `-${formatarValorBR(Math.abs(saldo))}` : formatarValorBR(saldo)}
                     </TableCell>
-                    <TableCell>
-                      {(() => {
-                        const sit = situacaoPagamentoValor(v)
-                        return sit.pago
-                          ? `Pago em ${sit.pagoEm ? formatarDataBR(sit.pagoEm) : '—'}`
-                          : 'A pagar'
-                      })()}
-                    </TableCell>
-                    <TableCell>
-                      {v.auditado
-                        ? `Auditada em ${v.auditado_em ? formatarDataBR(v.auditado_em) : '—'}`
-                        : 'Pendente'}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {podeAuditar && (
+                    <TableCell className="text-center">
+                      {podeAuditar ? (
                         <Button
                           variant="ghost"
                           size="sm"
+                          className="h-auto gap-1 px-2 py-1 text-blue-600 hover:text-blue-700"
                           disabled={processandoAuditoria === v.id}
                           onClick={() => alternarAuditoria(v)}
                         >
+                          <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                           {v.auditado ? 'Desauditar' : 'Auditar'}
                         </Button>
+                      ) : v.auditado ? (
+                        `Auditada em ${v.auditado_em ? formatarDataBR(v.auditado_em) : '—'}`
+                      ) : (
+                        'Pendente'
                       )}
+                    </TableCell>
+                    <TableCell className="text-right">
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="icon"
+                        aria-label={`Editar lançamento de ${v.fornecedor}`}
                         disabled={bloqueado}
                         onClick={() => abrirEdicaoValor(v)}
                       >
-                        Editar
+                        <Pencil className="h-4 w-4" aria-hidden="true" />
                       </Button>
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="icon"
+                        aria-label={`Excluir lançamento de ${v.fornecedor}`}
                         disabled={bloqueado}
                         onClick={() => excluirValor(v)}
                       >
-                        Excluir
+                        <Trash2 className="h-4 w-4 text-rose-600" aria-hidden="true" />
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -793,6 +816,17 @@ export default function FornecedorBase({ lojaId }: Props) {
                 placeholder="Ex: pagamento adiantado, ajuste de saldo..."
                 value={formValor.observacao}
                 onChange={(e) => setFormValor({ ...formValor, observacao: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label htmlFor="valor-recibo">Número do Recibo (débito)</Label>
+              <Input
+                id="valor-recibo"
+                type="text"
+                inputMode="numeric"
+                placeholder="Ex: 101"
+                value={formValor.numero_recibo}
+                onChange={(e) => setFormValor({ ...formValor, numero_recibo: e.target.value })}
               />
             </div>
             <p className="text-sm text-muted-foreground">
