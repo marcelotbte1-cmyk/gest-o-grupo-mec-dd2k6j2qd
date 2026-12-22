@@ -427,6 +427,23 @@ export const Caixinha: React.FC = () => {
     [movimentos],
   )
 
+  // Saldo inicial da competência filtrada = saldo corrente do ÚLTIMO lançamento
+  // da competência ANTERIOR da mesma loja (ordem 'data,created' da consulta),
+  // mesma lógica de livro sem fim do Fornecedor (saldo final vira saldo inicial).
+  const saldoInicialCompetencia = useMemo(() => {
+    if (lojaSelecionadaId === 'all' || filtroMesRef === 'todos') return null
+    const [mes, ano] = String(filtroMesRef).split('/')
+    const mesNum = Number(mes)
+    const anoNum = Number(ano)
+    if (!mesNum || !anoNum) return null
+    const mesAnterior = mesNum === 1 ? 12 : mesNum - 1
+    const anoAnterior = mesNum === 1 ? anoNum - 1 : anoNum
+    const competenciaAnterior = `${String(mesAnterior).padStart(2, '0')}/${String(anoAnterior).padStart(2, '0')}`
+    const daAnterior = movimentos.filter((m) => m.mesRef === competenciaAnterior)
+    if (!daAnterior.length) return null
+    return { competenciaAnterior, saldo: daAnterior[daAnterior.length - 1].saldoCorrente || 0 }
+  }, [movimentos, filtroMesRef, lojaSelecionadaId])
+
   // Abrir Modal de Auditoria/Enquadramento pelo Financeiro
   const abrirAuditoria = (m: LinhaCaixinhaItem) => {
     if (m.auditoriaFechadaEm) {
@@ -1006,7 +1023,15 @@ export const Caixinha: React.FC = () => {
         <CardHeader className="p-3 border-b border-slate-200 bg-slate-50/80 flex flex-row items-center justify-between">
           <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-2">
             <FileSpreadsheet className="w-4 h-4 text-amber-600" />
-            Livro de Caixinha — {lojaAtual?.codigo} ({movimentosExibidos.length} linhas)
+            {`Livro de Caixinha — ${
+              filtroMesRef !== 'todos'
+                ? filtroMesRef
+                : (() => {
+                    const d = new Date()
+                    return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(2)}`
+                  })()
+            }`}{' '}
+            ({movimentosExibidos.length} linhas)
           </CardTitle>
           {filtroMesRef !== 'todos' && (
             <span className="text-xs text-slate-600 font-mono">
@@ -1109,130 +1134,161 @@ export const Caixinha: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                movimentosExibidos.map((m, idx) => {
-                  const isSaldoInicial =
-                    m.tipo === 'Saldo Inicial' ||
-                    m.descricao.toUpperCase().includes('SALDO CAIXINHA')
-
-                  return (
-                    <tr
-                      key={m.id || idx}
-                      className={`hover:bg-slate-50 transition-colors ${
-                        isSaldoInicial ? 'bg-amber-50/70 font-semibold' : ''
-                      }`}
-                    >
-                      {/* LOJA (quando Todas as lojas selecionado) */}
-                      {lojaSelecionadaId === 'all' && (
-                        <td className="p-2 border-r border-slate-200 text-center font-sans font-semibold text-slate-700">
-                          {m.lojaCodigo || '—'}
-                        </td>
-                      )}
-
-                      {/* MÊS REF */}
-                      <td className="p-2 border-r border-slate-200 text-center text-slate-700 font-sans">
-                        {m.mesRef || '—'}
+                <>
+                  {/* Linha do SALDO INICIAL da competência (vindo da anterior),
+                      destacada antes das entradas — mesma lógica do Fornecedor */}
+                  {saldoInicialCompetencia && (
+                    <tr className="bg-amber-50/70 font-semibold">
+                      <td
+                        colSpan={1}
+                        className="p-2 border-r border-slate-200 text-center text-slate-700 font-sans"
+                      >
+                        {saldoInicialCompetencia.competenciaAnterior}
                       </td>
-
-                      {/* DATA */}
-                      <td className="p-2 border-r border-slate-200 text-center text-slate-800 whitespace-nowrap">
-                        {m.data ? m.data.split('-').reverse().join('/') : '—'}
+                      <td
+                        colSpan={3}
+                        className="p-2 border-r border-slate-200 text-slate-900 font-sans font-medium"
+                      >
+                        SALDO INICIAL (fechamento {saldoInicialCompetencia.competenciaAnterior})
                       </td>
-
-                      {/* DESCRIÇÃO */}
-                      <td className="p-2 border-r border-slate-200 text-slate-900 font-sans font-medium">
-                        {m.descricao}
-                        {m.observacao ? (
-                          <span className="block text-[10px] font-normal text-slate-500 italic">
-                            {m.observacao}
-                          </span>
-                        ) : null}
-                      </td>
-
-                      {/* CREDITO */}
-                      <td className="p-2 border-r border-slate-200 text-right text-emerald-700 font-bold">
-                        {m.credito > 0 ? formatBRL(m.credito) : ''}
-                      </td>
-
-                      {/* DEBITO */}
-                      <td className="p-2 border-r border-slate-200 text-right text-rose-600 font-semibold">
-                        {m.debito > 0 ? formatBRL(m.debito) : ''}
-                      </td>
-
-                      {/* Nº RECIBO DEBITO */}
-                      <td className="p-2 border-r border-slate-200 text-center text-slate-700">
-                        {m.numeroReciboDebito || ''}
-                      </td>
-                      {podeAuditar && (
-                        <td className="p-2 border-r border-slate-200 text-center">
-                          {m.auditoriaFechadaEm ? (
-                            <span
-                              className="text-[10px] text-slate-400 italic"
-                              title="Auditoria encerrada"
-                            >
-                              Fechado
-                            </span>
-                          ) : m.statusAuditoria === 'Auditado' ? (
-                            <button
-                              type="button"
-                              onClick={() => abrirAuditoria(m)}
-                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 hover:text-emerald-800"
-                              title={`Auditado${m.classificacao ? ` (${m.classificacao})` : ''}`}
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              {m.classificacao || 'Auditado'}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => abrirAuditoria(m)}
-                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:text-blue-900"
-                              title="Auditar e enquadrar gasto"
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              Auditar
-                            </button>
-                          )}
-                        </td>
-                      )}
-
-                      {/* SALDO CORRENTE RECALCULADO */}
+                      <td className="p-2 border-r border-slate-200" />
+                      <td className="p-2 border-r border-slate-200" />
+                      {podeAuditar && <td className="p-2 border-r border-slate-200" />}
                       <td
                         className={`p-2 border-r border-slate-200 text-right font-bold bg-slate-50/60 ${
-                          (m.saldoCorrente || 0) < 0 ? 'text-rose-600' : 'text-slate-900'
+                          saldoInicialCompetencia.saldo < 0 ? 'text-rose-600' : 'text-slate-900'
                         }`}
                       >
-                        {formatBRL(m.saldoCorrente || 0)}
+                        {formatBRL(saldoInicialCompetencia.saldo)}
                       </td>
-
-                      {/* AÇÕES */}
-                      <td className="p-1.5 text-center">
-                        {m.id && (
-                          <span className="inline-flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              onClick={() => abrirEdicaoLancamento(m)}
-                              className="p-1 text-slate-400 hover:text-slate-700 transition-colors"
-                              title="Editar lançamento"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setItemParaExcluir(m)
-                                setModalExcluirAberto(true)
-                              }}
-                              className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
-                              title="Excluir lançamento"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </span>
-                        )}
-                      </td>
+                      <td className="p-1.5 text-center" />
                     </tr>
-                  )
-                })
+                  )}
+                  {movimentosExibidos.map((m, idx) => {
+                    const isSaldoInicial =
+                      m.tipo === 'Saldo Inicial' ||
+                      m.descricao.toUpperCase().includes('SALDO CAIXINHA')
+
+                    return (
+                      <tr
+                        key={m.id || idx}
+                        className={`hover:bg-slate-50 transition-colors ${
+                          isSaldoInicial ? 'bg-amber-50/70 font-semibold' : ''
+                        }`}
+                      >
+                        {/* LOJA (quando Todas as lojas selecionado) */}
+                        {lojaSelecionadaId === 'all' && (
+                          <td className="p-2 border-r border-slate-200 text-center font-sans font-semibold text-slate-700">
+                            {m.lojaCodigo || '—'}
+                          </td>
+                        )}
+
+                        {/* MÊS REF */}
+                        <td className="p-2 border-r border-slate-200 text-center text-slate-700 font-sans">
+                          {m.mesRef || '—'}
+                        </td>
+
+                        {/* DATA */}
+                        <td className="p-2 border-r border-slate-200 text-center text-slate-800 whitespace-nowrap">
+                          {m.data ? m.data.split('-').reverse().join('/') : '—'}
+                        </td>
+
+                        {/* DESCRIÇÃO */}
+                        <td className="p-2 border-r border-slate-200 text-slate-900 font-sans font-medium">
+                          {m.descricao}
+                          {m.observacao ? (
+                            <span className="block text-[10px] font-normal text-slate-500 italic">
+                              {m.observacao}
+                            </span>
+                          ) : null}
+                        </td>
+
+                        {/* CREDITO */}
+                        <td className="p-2 border-r border-slate-200 text-right text-emerald-700 font-bold">
+                          {m.credito > 0 ? formatBRL(m.credito) : ''}
+                        </td>
+
+                        {/* DEBITO */}
+                        <td className="p-2 border-r border-slate-200 text-right text-rose-600 font-semibold">
+                          {m.debito > 0 ? formatBRL(m.debito) : ''}
+                        </td>
+
+                        {/* Nº RECIBO DEBITO */}
+                        <td className="p-2 border-r border-slate-200 text-center text-slate-700">
+                          {m.numeroReciboDebito || ''}
+                        </td>
+                        {podeAuditar && (
+                          <td className="p-2 border-r border-slate-200 text-center">
+                            {m.auditoriaFechadaEm ? (
+                              <span
+                                className="text-[10px] text-slate-400 italic"
+                                title="Auditoria encerrada"
+                              >
+                                Fechado
+                              </span>
+                            ) : m.statusAuditoria === 'Auditado' ? (
+                              <button
+                                type="button"
+                                onClick={() => abrirAuditoria(m)}
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 hover:text-emerald-800"
+                                title={`Auditado${m.classificacao ? ` (${m.classificacao})` : ''}`}
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                {m.classificacao || 'Auditado'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => abrirAuditoria(m)}
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:text-blue-900"
+                                title="Auditar e enquadrar gasto"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                Auditar
+                              </button>
+                            )}
+                          </td>
+                        )}
+
+                        {/* SALDO CORRENTE RECALCULADO */}
+                        <td
+                          className={`p-2 border-r border-slate-200 text-right font-bold bg-slate-50/60 ${
+                            (m.saldoCorrente || 0) < 0 ? 'text-rose-600' : 'text-slate-900'
+                          }`}
+                        >
+                          {formatBRL(m.saldoCorrente || 0)}
+                        </td>
+
+                        {/* AÇÕES */}
+                        <td className="p-1.5 text-center">
+                          {m.id && (
+                            <span className="inline-flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => abrirEdicaoLancamento(m)}
+                                className="p-1 text-slate-400 hover:text-slate-700 transition-colors"
+                                title="Editar lançamento"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setItemParaExcluir(m)
+                                  setModalExcluirAberto(true)
+                                }}
+                                className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
+                                title="Excluir lançamento"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </>
               )}
             </tbody>
           </table>
