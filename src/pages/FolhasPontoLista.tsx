@@ -28,6 +28,7 @@ import {
   Printer,
   RefreshCw,
   AlertCircle,
+  Calculator,
 } from 'lucide-react'
 import { ModalFechamentoMensal } from '@/components/ModalFechamentoMensal'
 import { formatarDataDDMMAA } from '@/lib/formatters'
@@ -82,6 +83,7 @@ import { gerarHtmlEspelhoPontoAssinado } from '@/lib/pontoEspelhoHtml'
 import { ModalIdentificacaoColaboradorLoja } from '@/components/rh/ModalIdentificacaoColaboradorLoja'
 import type { ColaboradorPinInfo } from '@/services/pontoPinService'
 import { definirColaboradorPinSessao } from '@/services/pontoBloqueio'
+import { recalcularFolhas5x2EmLote, type ResumoRecalculo5x2 } from '@/services/pontoRecalculo5x2'
 
 // Período do ciclo de ponto de uma competência (26 do mês anterior a 25 do mês).
 function periodoCicloFolha(ano: number, mes: number): string {
@@ -177,6 +179,16 @@ export function FolhasPontoLista() {
   const [gerarCicloMes, setGerarCicloMes] = useState<number>(10)
   const [gerarCicloAno, setGerarCicloAno] = useState<number>(2026)
   const [gerandoCiclo, setGerandoCiclo] = useState<boolean>(false)
+
+  // RECALCULO EM LOTE 5x2 (v0.0.1010): estado do modal de confirmação/progresso/resumo
+  const [modalRecalculo5x2Aberto, setModalRecalculo5x2Aberto] = useState<boolean>(false)
+  const [recalculando5x2, setRecalculando5x2] = useState<boolean>(false)
+  const [progressoRecalculo5x2, setProgressoRecalculo5x2] = useState<{
+    processadas: number
+    total: number
+    atual: string
+  }>({ processadas: 0, total: 0, atual: '' })
+  const [resumoRecalculo5x2, setResumoRecalculo5x2] = useState<ResumoRecalculo5x2 | null>(null)
 
   // Unidades virtuais/sem colaboradores de folha de ponto que devem ser filtradas do seletor
   const UNIDADES_SEM_PONTO = useMemo(() => ['CANAIS', 'RET'], [])
@@ -1087,6 +1099,25 @@ export function FolhasPontoLista() {
             >
               <Plus className="w-4 h-4" />
               <span>Nova Folha</span>
+            </Button>
+          )}
+
+          {/* RECALCULO EM LOTE 5x2 (v0.0.1010) — visível SOMENTE para Administrador */}
+          {isAdmin && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={recalculando5x2}
+              onClick={() => {
+                setResumoRecalculo5x2(null)
+                setProgressoRecalculo5x2({ processadas: 0, total: 0, atual: '' })
+                setModalRecalculo5x2Aberto(true)
+              }}
+              className="text-xs border-violet-300 text-violet-800 hover:bg-violet-50 flex items-center gap-1.5"
+              title="Recalcula todas as folhas da escala 5x2 a partir das batidas gravadas, com a régua vigente por data (a partir de 14/12/2026: prevista 08:24/07:12 e 1h de almoço na 6h)"
+            >
+              <Calculator className="w-3.5 h-3.5 text-violet-600" />
+              <span>Recalcular tudo (escala 5x2)</span>
             </Button>
           )}
 
@@ -2936,6 +2967,155 @@ export function FolhasPontoLista() {
               {excluindoAdmin ? 'Excluindo...' : 'Confirmar Exclusão'}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* RECALCULO EM LOTE 5x2 (v0.0.1010): confirmação → progresso → resumo */}
+      <Dialog
+        open={modalRecalculo5x2Aberto}
+        onOpenChange={(aberto) => {
+          if (!recalculando5x2) setModalRecalculo5x2Aberto(aberto)
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+              <Calculator className="w-4 h-4 text-violet-700" />
+              <span>Recalcular tudo (escala 5x2)</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Recalcula TODAS as folhas da escala 5x2 (qualquer competência, inclusive fechadas) a
+              partir das batidas já gravadas — nada de digitação é alterado. Dias a partir de
+              14/12/2026 usam a prevista nova (08:24 na 8h / 07:12 na 6h, almoço mínimo de 1h); dias
+              anteriores mantêm a régua antiga (08:00, sábado 04:00, lanche 15–30min). Aplica o
+              limite de 2h extras, preserva tipos de dia, observações e marcações de auditoria e não
+              muda o status Fechada das folhas.
+            </DialogDescription>
+          </DialogHeader>
+
+          {!resumoRecalculo5x2 ? (
+            <>
+              <div className="py-2 text-xs text-slate-700 bg-amber-50 border border-amber-200 rounded p-3">
+                Esta ação grava os campos derivados (prevista, trabalhadas, crédito, débito, saldo
+                do dia e Banco de Horas) de todas as folhas 5x2 de uma vez. Não pode ser desfeita
+                automaticamente. Confirma a execução?
+              </div>
+              <DialogFooter className="gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={recalculando5x2}
+                  onClick={() => setModalRecalculo5x2Aberto(false)}
+                  className="text-xs"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={recalculando5x2}
+                  onClick={async () => {
+                    setRecalculando5x2(true)
+                    setProgressoRecalculo5x2({
+                      processadas: 0,
+                      total: 0,
+                      atual: 'Carregando folhas...',
+                    })
+                    try {
+                      const res = await recalcularFolhas5x2EmLote({
+                        aoProgresso: (processadas, total, atual) =>
+                          setProgressoRecalculo5x2({ processadas, total, atual }),
+                      })
+                      setResumoRecalculo5x2(res)
+                      toast.success(
+                        `Recálculo concluído: ${res.folhasRecalculadas} folha(s) recalculada(s), ${res.diasAlterados} dia(s) alterado(s).`,
+                      )
+                      carregarFolhas()
+                    } catch (err: any) {
+                      toast.error(err?.message || 'Erro ao recalcular as folhas 5x2.')
+                      setModalRecalculo5x2Aberto(false)
+                    } finally {
+                      setRecalculando5x2(false)
+                    }
+                  }}
+                  className="bg-violet-700 hover:bg-violet-800 text-white text-xs"
+                >
+                  {recalculando5x2 ? 'Recalculando...' : 'Confirmar recálculo'}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : (
+            <>
+              <div className="py-2 text-xs space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded text-center">
+                    <div className="text-lg font-bold text-slate-900">
+                      {resumoRecalculo5x2.folhasRecalculadas}
+                    </div>
+                    <div className="text-[11px] text-slate-500">folha(s) recalculada(s)</div>
+                  </div>
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded text-center">
+                    <div className="text-lg font-bold text-slate-900">
+                      {resumoRecalculo5x2.diasAlterados}
+                    </div>
+                    <div className="text-[11px] text-slate-500">dia(s) alterado(s)</div>
+                  </div>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {resumoRecalculo5x2.folhasSemMudanca} folha(s) já estavam na régua correta
+                  (nenhuma alteração).
+                  {resumoRecalculo5x2.folhasComErro.length > 0
+                    ? ` ${resumoRecalculo5x2.folhasComErro.length} folha(s) com erro — ver o console.`
+                    : ''}
+                </div>
+                {resumoRecalculo5x2.folhasComErro.length > 0 && (
+                  <div className="max-h-40 overflow-y-auto border border-red-200 rounded divide-y divide-red-100">
+                    {resumoRecalculo5x2.folhasComErro.map((f, idx) => (
+                      <div key={idx} className="p-2 text-[11px] text-red-800">
+                        <span className="font-semibold">{f.colaborador}</span>
+                        {f.loja ? ` · ${f.loja}` : ''} {f.competencia ? `· ${f.competencia}` : ''}:{' '}
+                        {f.erro}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <DialogFooter className="gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setModalRecalculo5x2Aberto(false)
+                    setResumoRecalculo5x2(null)
+                  }}
+                  className="bg-slate-900 hover:bg-slate-800 text-white text-xs"
+                >
+                  Fechar
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+
+          {recalculando5x2 && progressoRecalculo5x2.total > 0 && (
+            <div className="pb-2 text-xs text-slate-600">
+              <div className="flex justify-between mb-1">
+                <span>
+                  {progressoRecalculo5x2.atual
+                    ? `Recalculando: ${progressoRecalculo5x2.atual}`
+                    : 'Processando...'}
+                </span>
+                <span>
+                  {progressoRecalculo5x2.processadas}/{progressoRecalculo5x2.total}
+                </span>
+              </div>
+              <div className="h-1.5 w-full bg-slate-100 rounded overflow-hidden">
+                <div
+                  className="h-full bg-violet-600 transition-all"
+                  style={{
+                    width: `${Math.round((progressoRecalculo5x2.processadas / Math.max(1, progressoRecalculo5x2.total)) * 100)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>
