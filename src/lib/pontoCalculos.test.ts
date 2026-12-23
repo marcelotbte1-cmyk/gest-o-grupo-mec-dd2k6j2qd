@@ -8,6 +8,7 @@ import {
   recalcularEValidarGrade,
   obterJornadaDiariaPrevistaMinutos,
 } from './pontoCalculos'
+import { validarIntervalosCLTGrade } from './pontoIntervaloCLT'
 import { formatarDataDDMMAA, extrairApenasDataISO } from './formatters'
 import type { PontoLancamentoDiario, PontoLojaHorario, PontoCampanha } from '@/types'
 
@@ -1393,5 +1394,243 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(sem.lancamentosAtualizados[0].credito_minutos).toBe(480)
     expect(sem.lancamentosAtualizados[0].saldo_dia_minutos).toBe(480)
     expect(sem.saldoFeriadoMinutos).toBe(480)
+  })
+
+  describe('VIGÊNCIA ESCALA 5x2 (14/12/2026) — jornada prevista', () => {
+    it('5x2 pós-vigência: jornada 8h prevê 504min (8h24) em QUALQUER dia da semana, inclusive sábado', () => {
+      for (const diaSemana of ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB', 'DOM']) {
+        // Dia da vigência e dias após
+        expect(
+          obterJornadaDiariaPrevistaMinutos(
+            '8h',
+            diaSemana,
+            false,
+            false,
+            false,
+            false,
+            '5x2',
+            '2026-12-14',
+          ),
+        ).toBe(504)
+        expect(
+          obterJornadaDiariaPrevistaMinutos(
+            '8h',
+            diaSemana,
+            false,
+            false,
+            false,
+            false,
+            '5x2',
+            '2026-12-20',
+          ),
+        ).toBe(504)
+        // Sem exceção de sábado: também em shopping
+        expect(
+          obterJornadaDiariaPrevistaMinutos(
+            '8h',
+            diaSemana,
+            true,
+            false,
+            false,
+            false,
+            '5x2',
+            '2026-12-15',
+          ),
+        ).toBe(504)
+      }
+    })
+
+    it('5x2 pós-vigência: jornada 6h prevê 432min (7h12) em qualquer dia da semana', () => {
+      for (const diaSemana of ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB', 'DOM']) {
+        expect(
+          obterJornadaDiariaPrevistaMinutos(
+            '6h',
+            diaSemana,
+            false,
+            false,
+            false,
+            false,
+            '5x2',
+            '2026-12-15',
+          ),
+        ).toBe(432)
+        expect(
+          obterJornadaDiariaPrevistaMinutos(
+            '6h',
+            diaSemana,
+            true,
+            false,
+            false,
+            false,
+            '5x2',
+            '2026-12-20',
+          ),
+        ).toBe(432)
+      }
+    })
+
+    it('5x2 pré-vigência: mantém a régua antiga da 6x1 (480 dia útil rua / 240 sábado / 440 shopping / 360 para 6h)', () => {
+      const dataPre = '2026-12-13' // véspera da vigência
+      // 8h loja de rua: dia útil 480 e sábado reduzido 240
+      expect(
+        obterJornadaDiariaPrevistaMinutos('8h', 'SEG', false, false, false, false, '5x2', dataPre),
+      ).toBe(480)
+      expect(
+        obterJornadaDiariaPrevistaMinutos('8h', 'SAB', false, false, false, false, '5x2', dataPre),
+      ).toBe(240)
+      // 8h shopping: 440
+      expect(
+        obterJornadaDiariaPrevistaMinutos('8h', 'SEG', true, false, false, false, '5x2', dataPre),
+      ).toBe(440)
+      // 6h: 360 (qualquer loja/dia)
+      expect(
+        obterJornadaDiariaPrevistaMinutos('6h', 'TER', false, false, false, false, '5x2', dataPre),
+      ).toBe(360)
+      expect(
+        obterJornadaDiariaPrevistaMinutos('6h', 'SAB', true, false, false, false, '5x2', dataPre),
+      ).toBe(360)
+    })
+
+    it('12x36: jornada prevista 720min (12h) inalterada pela vigência da 5x2 (via motor)', () => {
+      const dia12x36: PontoLancamentoDiario = {
+        id: 'd1236',
+        folha_id: 'f1',
+        data: '2026-12-20',
+        dia_semana: 'DOM',
+        dia_ordem: 25,
+        tipo_dia: 'trabalho',
+        eh_folga: false,
+        entrada: '08:00',
+        intervalo1_saida: '12:00',
+        intervalo1_retorno: '13:00',
+        saida: '21:00', // 13h bruto - 1h intervalo = 12h trabalhadas (720min)
+      }
+      const res = recalcularEValidarGrade(
+        [dia12x36],
+        '8h',
+        false,
+        null,
+        [],
+        false,
+        false,
+        undefined,
+        '12x36',
+      )
+      const dia = res.lancamentosAtualizados[0]
+      expect(dia.jornada_prevista_minutos).toBe(720)
+      expect(dia.horas_trabalhadas_minutos).toBe(720)
+      expect(dia.credito_minutos).toBe(0)
+      expect(dia.debito_minutos).toBe(0)
+      expect(dia.saldo_dia_minutos).toBe(0)
+    })
+
+    it('motor 5x2 pós-vigência: dia 8h com 8h24 trabalhadas fecha em zero (prevista 504)', () => {
+      const dia8h24: PontoLancamentoDiario = {
+        id: 'd824',
+        folha_id: 'f1',
+        data: '2026-12-15',
+        dia_semana: 'TER',
+        dia_ordem: 20,
+        tipo_dia: 'trabalho',
+        eh_folga: false,
+        entrada: '09:00',
+        intervalo1_saida: '13:00',
+        intervalo1_retorno: '14:00',
+        saida: '18:24', // 9h24 bruto - 1h intervalo = 8h24 (504min)
+      }
+      const res = recalcularEValidarGrade(
+        [dia8h24],
+        '8h',
+        true,
+        null,
+        [],
+        false,
+        false,
+        undefined,
+        '5x2',
+      )
+      const dia = res.lancamentosAtualizados[0]
+      expect(dia.jornada_prevista_minutos).toBe(504)
+      expect(dia.horas_trabalhadas_minutos).toBe(504)
+      expect(dia.credito_minutos).toBe(0)
+      expect(dia.debito_minutos).toBe(0)
+      expect(dia.saldo_dia_minutos).toBe(0)
+    })
+
+    it('motor 5x2 pré-vigência: mesmo dia trabalhado 8h24 em sábado de shopping prevê 440 (crédito 64, régua antiga)', () => {
+      const diaSabado: PontoLancamentoDiario = {
+        id: 'dsab',
+        folha_id: 'f1',
+        data: '2026-12-12',
+        dia_semana: 'SAB',
+        dia_ordem: 17,
+        tipo_dia: 'trabalho',
+        eh_folga: false,
+        entrada: '09:00',
+        intervalo1_saida: '13:00',
+        intervalo1_retorno: '14:00',
+        saida: '18:24', // 8h24 trabalhadas
+      }
+      const res = recalcularEValidarGrade(
+        [diaSabado],
+        '8h',
+        true,
+        null,
+        [],
+        false,
+        false,
+        undefined,
+        '5x2',
+      )
+      const dia = res.lancamentosAtualizados[0]
+      expect(dia.jornada_prevista_minutos).toBe(440)
+      expect(dia.credito_minutos).toBe(64)
+      expect(dia.saldo_dia_minutos).toBe(64)
+    })
+
+    it('motor 5x2 pós-vigência: dia de 6h com 7h12 trabalhadas e 30min de intervalo ACUSA exigência de 1h de almoço', () => {
+      // Pós 14/12/2026 a exceção do lanche 15–30min morre na 5x2: a prevista da 6h
+      // passa a 7:12 (432min); dia com 7h12 trabalhadas + 30min de lanche cai na
+      // faixa "acima de 6h" (7h12 > 7h) e exige 1h de almoço.
+      const dia6hLanche: PontoLancamentoDiario = {
+        id: 'd6h',
+        folha_id: 'f1',
+        data: '2026-12-16',
+        dia_semana: 'QUA',
+        dia_ordem: 21,
+        tipo_dia: 'trabalho',
+        eh_folga: false,
+        entrada: '10:00',
+        intervalo1_saida: '13:00',
+        intervalo1_retorno: '13:30',
+        saida: '18:12', // 8h12 bruto - 30min intervalo = 7h12 trabalhadas (432min)
+      }
+      const res = recalcularEValidarGrade(
+        [dia6hLanche],
+        '6h',
+        false,
+        null,
+        [],
+        false,
+        false,
+        undefined,
+        '5x2',
+      )
+      const alertas = res.lancamentosAtualizados[0].inconsistencias || []
+      const curto = alertas.find((a) => a.tipo === 'intervalo_curto')
+      expect(curto?.severidade).toBe('vermelho')
+      expect(curto?.mensagem).toBe(
+        'Jornada acima de 6 horas: obrigatório no mínimo 1 hora de intervalo',
+      )
+
+      // Mesma validação pelo caminho dos serviços (validarIntervalosCLTGrade),
+      // que deriva a data de cada lançamento e passa a escala:
+      const bloqueios = validarIntervalosCLTGrade([dia6hLanche], '6h', '5x2')
+      expect(bloqueios).toHaveLength(1)
+      expect(bloqueios[0].data).toBe('2026-12-16')
+      expect(bloqueios[0].mensagem).toBe(
+        'Jornada acima de 6 horas: obrigatório no mínimo 1 hora de intervalo',
+      )
+    })
   })
 })

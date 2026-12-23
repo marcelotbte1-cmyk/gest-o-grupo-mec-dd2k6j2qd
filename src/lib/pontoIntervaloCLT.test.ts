@@ -212,3 +212,109 @@ describe('validarIntervalosCLTGrade', () => {
     )
   })
 })
+
+describe('VIGÊNCIA ESCALA 5x2 (14/12/2026) — intervalo intrajornada', () => {
+  it('jornada 6h em 5x2 pós-vigência: dia com 7h12 trabalhadas e 30min de intervalo ACUSA exigência de 1h de almoço', () => {
+    // Pós 14/12/2026 a exceção do lanche 15–30min morre na 5x2: a prevista da 6h
+    // passa a 7:12 e o dia com 7h12 trabalhadas cai na faixa "acima de 6h"
+    // (7h12 > 7h), exigindo o mínimo CLT geral de 1h de almoço.
+    const r = validarIntervaloCLT(
+      dia({
+        data: '2026-12-16',
+        entrada: '10:00',
+        intervalo1_saida: '13:00',
+        intervalo1_retorno: '13:30',
+        saida: '18:12', // 8h12 bruto - 30min intervalo = 7h12 trabalhadas
+        horas_trabalhadas_minutos: 432,
+        jornada_prevista_minutos: 432,
+      }),
+      '6h',
+      '5x2',
+      '2026-12-16',
+    )
+    expect(r.bloqueado).toBe(true)
+    expect(r.mensagem).toBe('Jornada acima de 6 horas: obrigatório no mínimo 1 hora de intervalo')
+    expect(r.aviso).toBeNull()
+
+    // Pela grade (caminho dos serviços): o dia entra bloqueado com a mensagem exata
+    const bloqueios = validarIntervalosCLTGrade(
+      [
+        dia({
+          data: '2026-12-16',
+          entrada: '10:00',
+          intervalo1_saida: '13:00',
+          intervalo1_retorno: '13:30',
+          saida: '18:12',
+          horas_trabalhadas_minutos: 432,
+          jornada_prevista_minutos: 432,
+        }),
+      ],
+      '6h',
+      '5x2',
+    )
+    expect(bloqueios).toHaveLength(1)
+    expect(bloqueios[0].data).toBe('2026-12-16')
+    expect(bloqueios[0].mensagem).toBe(
+      'Jornada acima de 6 horas: obrigatório no mínimo 1 hora de intervalo',
+    )
+  })
+
+  it('jornada 6h em 5x2 pós-vigência: com 1h de almoço o dia de 7h12 NÃO bloqueia', () => {
+    const r = validarIntervaloCLT(
+      dia({
+        data: '2026-12-16',
+        entrada: '10:00',
+        intervalo1_saida: '13:00',
+        intervalo1_retorno: '14:00',
+        saida: '18:42', // 8h42 bruto - 1h intervalo = 7h42 trabalhadas
+        horas_trabalhadas_minutos: 462,
+        jornada_prevista_minutos: 432,
+      }),
+      '6h',
+      '5x2',
+      '2026-12-16',
+    )
+    expect(r.bloqueado).toBe(false)
+    expect(r.mensagem).toBe('')
+  })
+
+  it('jornada 6h em 5x2 PRÉ-vigência: dia de 6h15 com lanche de 30min continua ACEITO (exceção 15–30min ativa)', () => {
+    // Mesmo formato do caso real L01 (09:45-16:30 com 11:30-12:00), com data
+    // ANTERIOR a 14/12/2026 (mesmo em folha 5x2): a exceção do lanche 15–30min
+    // segue ativa para dias de até 7h e NÃO bloqueia.
+    const r = validarIntervaloCLT(
+      dia({
+        data: '2026-11-24',
+        entrada: '09:45',
+        intervalo1_saida: '11:30',
+        intervalo1_retorno: '12:00',
+        saida: '16:30', // 6h45 bruto - 30min intervalo = 6h15 trabalhadas
+        horas_trabalhadas_minutos: 375,
+        jornada_prevista_minutos: 360,
+      }),
+      '6h',
+      '5x2',
+      '2026-11-24',
+    )
+    expect(r.bloqueado).toBe(false)
+    expect(r.mensagem).toBe('')
+
+    // E pela grade (caminho dos serviços): nenhum bloqueio
+    const bloqueios = validarIntervalosCLTGrade(
+      [
+        dia({
+          data: '2026-11-24',
+          entrada: '09:45',
+          intervalo1_saida: '11:30',
+          intervalo1_retorno: '12:00',
+          saida: '16:30',
+          horas_trabalhadas_minutos: 375,
+          jornada_prevista_minutos: 360,
+        }),
+      ],
+      '6h',
+      '5x2',
+    )
+    expect(bloqueios).toHaveLength(0)
+  })
+})
