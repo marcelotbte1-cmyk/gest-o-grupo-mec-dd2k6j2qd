@@ -89,7 +89,9 @@ import {
   comRetry429,
   ehErro429,
   salvarDiasEmLote,
+  aplicarLimiteExtrasNoLote,
 } from '@/lib/pontoAutosave'
+import type { ResultadoTruncamentoExtras } from '@/lib/pontoLimiteExtras'
 import {
   validarIntervalosCLTGrade,
   montarMensagemBloqueioIntervalos,
@@ -1171,7 +1173,26 @@ export function FolhaPontoGrade() {
         for (const item of atual.lancamentosAtualizados) {
           if (item.id && idsNoLote.has(item.id)) destino.set(item.id, item)
         }
-        const itensLote = Array.from(destino.values())
+        // LIMITE DURO DE 2H EXTRAS (v0.0.1000): antes de gravar, cada dia do
+        // lote é truncado à saída de 2h extras e os totais do dia
+        // recalculados — o banco nunca registra mais de 2h extras num dia.
+        const { itens: itensComLimite, avisos } = aplicarLimiteExtrasNoLote(
+          Array.from(destino.values()),
+        )
+        if (avisos.size > 0) {
+          setLancamentos((prev) =>
+            prev.map((l) => {
+              const aviso = l.id ? avisos.get(l.id) : undefined
+              return aviso ? { ...l, saida: aviso.saida } : l
+            }),
+          )
+          for (const aviso of avisos.values()) {
+            toast.warning(aviso.mensagem || 'Saída ajustada para o limite de 2h extras.', {
+              duration: 8000,
+            })
+          }
+        }
+        const itensLote = itensComLimite
         let persistidos: PontoLancamentoDiario[] = []
         try {
           const resultado = await comRetry429(
@@ -1329,11 +1350,29 @@ export function FolhaPontoGrade() {
       // motivo no toast; os demais saem da pendência e são gravados.
       let persistidos: PontoLancamentoDiario[] = []
       try {
-        const resultado = await salvarDiasEmLote(folha!.id, Array.from(destino.values()), () =>
+        // LIMITE DURO DE 2H EXTRAS (v0.0.1000): o retry manual segue a MESMA
+        // regra do autosave — truncar a saída ao limite antes de regravar.
+        const { itens: itensComLimite, avisos } = aplicarLimiteExtrasNoLote(
+          Array.from(destino.values()),
+        )
+        if (avisos.size > 0) {
+          setLancamentos((prev) =>
+            prev.map((l) => {
+              const aviso = l.id ? avisos.get(l.id) : undefined
+              return aviso ? { ...l, saida: aviso.saida } : l
+            }),
+          )
+          for (const aviso of avisos.values()) {
+            toast.warning(aviso.mensagem || 'Saída ajustada para o limite de 2h extras.', {
+              duration: 8000,
+            })
+          }
+        }
+        const resultado = await salvarDiasEmLote(folha!.id, itensComLimite, () =>
           setStatusAutosave('tentando_novamente'),
         )
         const idsFalhados = new Set((resultado.falhados || []).map((f) => f.id))
-        persistidos = Array.from(destino.values()).filter((i) => !idsFalhados.has(i.id as string))
+        persistidos = itensComLimite.filter((i) => !idsFalhados.has(i.id as string))
         setIdsPendentesAutosave((prevSet) => {
           const novo = new Set(prevSet)
           for (const idr of persistidos) novo.delete(idr.id as string)

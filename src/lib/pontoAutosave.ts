@@ -1,5 +1,22 @@
 import pb from '@/lib/pocketbase/client'
 import type { PontoLancamentoDiario } from '@/types'
+import { aplicarLimiteExtrasSaida, type ResultadoTruncamentoExtras } from '@/lib/pontoLimiteExtras'
+
+/** 'HH:MM' → minutos do dia; inválido/vazio = null. */
+const horaParaMinutosSeguro = (v: string | undefined): number | null => {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(v || '').trim())
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null
+}
+
+/** Duração de um intervalo (saída→retorno, com virada de meia-noite); 0 se incompleto. */
+const diffIntervalo = (saida?: string, retorno?: string): number => {
+  const s = horaParaMinutosSeguro(saida)
+  const r = horaParaMinutosSeguro(retorno)
+  if (s === null || r === null) return 0
+  let dur = r - s
+  if (dur < 0) dur += 24 * 60
+  return dur
+}
 
 /**
  * Autosave da folha de ponto — utilitários de debounce/coalescing e retry 429.
@@ -172,6 +189,55 @@ export interface ResultadoLotePonto {
   ok: boolean
   gravados: { id: string }[]
   falhados: { id: string; mensagem: string }[]
+}
+
+/**
+ * LIMITE DURO DE 2H EXTRAS DIÁRIAS (v0.0.1000) — integrado SOMENTE no autosave
+ * da grade (preenchimento ao vivo). Antes de gravar, cada dia do lote é medido
+ * pelo critério do motor (batidas − intervalos, banco_tipo 'feriado' compara
+ * contra a prevista PADRÃO como na validação 'extra_excessiva' de
+ * pontoCalculos.ts): trabalhado > prevista + 120min ⇒ a SAÍDA é truncada para o
+ * horário exato de 2h extras (relativa às batidas reais do dia, preservando os
+ * intervalos), e o item devolvido já vai com os totais do dia recalculados
+ * (horas_trabalhadas/credito/debito/saldo) para o banco nunca registrar mais de
+ * 2h extras. Feriado com destino 'folga_extra' é poupado (descanso remunerado
+ * é outra regra). Os dias NÃO alterados aqui passam intactos.
+ * Usado por FolhaPontoGrade no autosave e no retry manual.
+ */
+export function aplicarLimiteExtrasNoLote(itens: PontoLancamentoDiario[]): {
+  itens: PontoLancamentoDiario[]
+  avisos: Map<string, ResultadoTruncamentoExtras>
+} {
+  const avisos = new Map<string, ResultadoTruncamentoExtras>()
+  const novos = itens.map((item) => {
+    if (!item || !item.id) return item
+    // Feriado trabalhado com folga extra não tem limite de extras (o dia é
+    // descanso remunerado — o motor trata como banco 'feriado' com crédito integral).
+    if (item.feriado_opcao === 'folga_extra') return item
+    const prevista = Number(item.jornada_prevista_minutos || 0)
+    const trabalhado = Number(item.horas_trabalhadas_minutos || 0)
+    const resultado = aplicarLimiteExtrasSaida(item, prevista, trabalhado)
+    if (!resultado?.truncado) return item
+    const ajustado: PontoLancamentoDiario = { ...item, saida: resultado.saida }
+    const eMin = horaParaMinutosSeguro(ajustado.entrada)
+    const sMin = horaParaMinutosSeguro(ajustado.saida)
+    const i1 = diffIntervalo(ajustado.intervalo1_saida, ajustado.intervalo1_retorno)
+    const i2 = diffIntervalo(ajustado.intervalo2_saida, ajustado.intervalo2_retorno)
+    if (eMin !== null && sMin !== null) {
+      let bruto = sMin - eMin
+      if (bruto < 0) bruto += 24 * 60
+      const trabalhadoAjustado = Math.max(0, bruto - i1 - i2)
+      ajustado.horas_trabalhadas_minutos = trabalhadoAjustado
+      if (prevista > 0 && trabalhadoAjustado > 0) {
+        const diferenca = trabalhadoAjustado - prevista
+        ajustado.credito_minutos = Math.max(0, diferenca)
+        ajustado.debito_minutos = diferenca < 0 ? Math.abs(diferenca) : 0
+        ajustado.saldo_dia_minutos = diferenca
+      }
+    }
+    return ajustado
+  })
+  return { itens: novos, avisos }
 }
 
 /** Gravação individual de um dia (fallback quando a rota de lote não existe). */
