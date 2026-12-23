@@ -342,6 +342,9 @@ export const JORNADA_DIARIA_5X2_6H_MINUTOS = 432
 export const MAX_DIAS_DIRETOS_5X2 = 5
 /** Folgas obrigatórias por semana seg–dom na 5x2. */
 export const FOLGAS_SEMANAIS_5X2 = 2
+/** Data (YYYY-MM-DD) em que a escala 5x2 entra em vigor: antes disso valia a
+ *  6x1 (1 folga semanal), logo as regras da 5x2 NÃO se aplicam a dias anteriores. */
+export const VIGENCIA_ESCALA_5X2 = '2026-12-14'
 
 /** Jornada diária cheia da 12/36: 12h (720 min). */
 export const JORNADA_DIARIA_12X36_MINUTOS = 12 * 60
@@ -416,6 +419,8 @@ export function ehFolgaExtraFeriadoDe(item: PontoLancamentoDiario): boolean {
  *   um domingo trabalhado, o próximo de folga. Dois domingos seguidos
  *   trabalhados ou dois seguidos de folga geram alerta citando a data do
  *   domingo que quebra o padrão.
+ * Lançamentos anteriores à vigência da 5x2 (VIGENCIA_ESCALA_5X2) são IGNORADOS:
+ * antes de 14/12/2026 ainda valia a 6x1 (1 folga semanal).
  * Retorna os avisos (severidade 'aviso' — alerta amarelo) para anexar na grade.
  */
 export function validarRegrasSemanais5x2(
@@ -425,9 +430,19 @@ export function validarRegrasSemanais5x2(
   const avisos: { dia: PontoLancamentoDiario; mensagem: string }[] = []
   if (!lancamentos || lancamentos.length === 0) return avisos
 
+  // VIGÊNCIA DA 5x2 (14/12/2026): antes dessa data ainda valia a 6x1 (1 folga
+  // semanal), então lançamentos anteriores à vigência NÃO participam das regras
+  // da 5x2 — nem na contagem de folgas por semana nem no padrão de domingos.
+  // Semana parcial na fronteira: só os dias a partir de 14/12 contam.
+  const lancamentosVigencia = lancamentos.filter((item) => {
+    const data = item.data ? String(item.data).split(/[T\s]/)[0] : ''
+    return Boolean(data) && data >= VIGENCIA_ESCALA_5X2
+  })
+  if (lancamentosVigencia.length === 0) return avisos
+
   // agrupa por semana seg–dom
   const semanas = new Map<string, PontoLancamentoDiario[]>()
-  for (const item of lancamentos) {
+  for (const item of lancamentosVigencia) {
     const data = item.data ? String(item.data).split(/[T\s]/)[0] : ''
     if (!data) continue
     const sem = semanaSegDomDe(data)
@@ -477,7 +492,7 @@ export function validarRegrasSemanais5x2(
   // não acusar quebra onde ainda não há informação. Dois domingos consecutivos
   // no MESMO estado quebram a alternância: avisa no SEGUNDO deles, citando a
   // data (DD/MM) — alerta amarelo, sem bloquear o salvamento.
-  const domingosOrdenados = [...lancamentos]
+  const domingosOrdenados = [...lancamentosVigencia]
     .filter((d) => ehDomingo5x2(d.data || ''))
     .sort((a, b) =>
       String(a.data).split(/[T\s]/)[0].localeCompare(String(b.data).split(/[T\s]/)[0]),
