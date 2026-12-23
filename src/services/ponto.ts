@@ -41,6 +41,10 @@ import {
   normalizarLancamentosDiaFuturoEFerias,
 } from '@/lib/pontoDiaFuturoFerias'
 import { comEstampaPreenchidoEm, comRetry429 } from '@/lib/pontoAutosave'
+import {
+  aplicarLimiteExtrasNoLoteServicos,
+  gravarDiasTruncadosExtras,
+} from '@/lib/pontoLimiteExtrasServicos'
 
 /**
  * Carrega a lista de folhas de ponto de uma loja e competência
@@ -964,6 +968,15 @@ export async function salvarGradePonto(
     )
   }
 
+  // LIMITE DURO DE 2H EXTRAS DIÁRIAS (v0.0.1002) — rede de segurança nos serviços
+  // internos: o truncamento ao vivo já acontece no autosave da grade
+  // (pontoAutosave.ts); aqui NENHUM dia sai da gravação em lote com mais de 2h
+  // extras — mesma régua, sem toast (não é interação ao vivo). Reusa o
+  // utilitário único pontoLimiteExtras.ts. Feriado 'folga_extra' é poupado.
+  // A iteração de gravação abaixo parte desta lista JÁ truncada (saída e totais
+  // do dia limitados são o payload gravado no banco).
+  const lancamentosGravados = aplicarLimiteExtrasNoLoteServicos(resultado.lancamentosAtualizados)
+
   // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (bloqueia salvamento com mensagem exata)
   // Exceção 6h: passa o tipo de jornada do colaborador (dia até 7h aceita 15–30 min).
   const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosJanela, tipoJornada)
@@ -1003,7 +1016,9 @@ export async function salvarGradePonto(
   // Dias recusados pelo servidor (400 do ponto_bloqueio.js) com o motivo, para o
   // chamador exibir toast — nunca falhar em silêncio nem abortar o restante.
   const falhados: { id: string; mensagem: string }[] = []
-  for (const item of resultado.lancamentosAtualizados) {
+  // Fonte da gravação = lista JÁ truncada pelo limite de 2h extras (dias
+  // truncados retornam do banco com saída/totais limitados; os demais intactos).
+  for (const item of lancamentosGravados) {
     if (item.id) {
       if (isFuncionarioComum) {
         try {
@@ -1254,7 +1269,7 @@ export async function fecharFolhaPonto(dados: {
   })
 
   // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (bloqueia o fechamento com mensagem exata)
-  const lancamentosFolha = await listarLancamentosFolha(dados.folhaId)
+  let lancamentosFolha = await listarLancamentosFolha(dados.folhaId)
   // Exceção 6h: o tipo de jornada vem do cadastro do colaborador da folha.
   const tipoJornadaFech = await resolverTipoJornadaFolha(dados.folhaId)
   const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha, tipoJornadaFech)
@@ -1263,6 +1278,18 @@ export async function fecharFolhaPonto(dados: {
       `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
     )
   }
+
+  // LIMITE DURO DE 2H EXTRAS DIÁRIAS (v0.0.1002) — rede de segurança: o
+  // truncamento ao vivo já acontece no autosave da grade (pontoAutosave.ts);
+  // aqui nenhum dia PERSISTE no fechamento com mais de 2h extras — mesma régua,
+  // sem toast (não é interação ao vivo). Reusa o utilitário único
+  // pontoLimiteExtras.ts; feriado 'folga_extra' é poupado. Os dias alterados
+  // são gravados ANTES da leitura de saldos abaixo (que parte da lista já
+  // truncada) e dias dentro do limite não são tocados.
+  const itensAposLimiteFech = aplicarLimiteExtrasNoLoteServicos(lancamentosFolha)
+  // Substitui a régua do fechamento pela lista já truncada (saldos de repasse e
+  // totais passam a somar SEM o excedente acima de 2h extras/dia).
+  lancamentosFolha = await gravarDiasTruncadosExtras(itensAposLimiteFech, lancamentosFolha)
 
   // JANELA DE CONTRATO: fechamento recusa dia com batida fora da janela
   // (admissão/rescisão do colaborador da folha) — gerente e RH também bloqueados.
@@ -1829,6 +1856,16 @@ export async function editarFolhaPontoAdmin(dados: {
       console.warn('Falha ao validar dia futuro/férias na edição administrativa:', errFuturoAdmin)
     }
   }
+
+  // LIMITE DURO DE 2H EXTRAS DIÁRIAS (v0.0.1002) — rede de segurança: o
+  // truncamento ao vivo já acontece no autosave da grade (pontoAutosave.ts);
+  // aqui nenhum dia PERSISTE com mais de 2h extras — mesma régua, sem toast
+  // (não é interação ao vivo). Reusa o utilitário único pontoLimiteExtras.ts;
+  // feriado 'folga_extra' é poupado. Grava ANTES do recálculo de saldos abaixo
+  // (que lê do banco os dias JÁ truncados); dias dentro do limite não mudam.
+  const lancFolhaAdmin = await listarLancamentosFolha(dados.folhaId)
+  const itensAposLimiteAdmin = aplicarLimiteExtrasNoLoteServicos(lancFolhaAdmin)
+  await gravarDiasTruncadosExtras(itensAposLimiteAdmin, lancFolhaAdmin)
 
   // REGRA DO BANCO DE HORAS ASSINADO + DIA NÃO PREENCHIDO NÃO GERA DÉBITO:
   // quando a edição administrativa altera saldos da folha em 'Em preenchimento',
