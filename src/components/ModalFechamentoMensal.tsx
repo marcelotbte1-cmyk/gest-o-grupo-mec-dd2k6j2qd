@@ -30,7 +30,7 @@ import {
   montarMensagemBloqueioIntervalos,
 } from '@/lib/pontoIntervaloCLT'
 import { formatarDataDDMMAA } from '@/lib/formatters'
-import { fecharFolhaPonto } from '@/services/ponto'
+import { fecharFolhaPonto, resolverEscala5x2Loja } from '@/services/ponto'
 import { listarLancamentosFolha } from '@/services/ponto'
 import { toast } from 'sonner'
 
@@ -282,7 +282,13 @@ export function ModalFechamentoMensal({
       const tipoJornadaFech = (
         tjColab === '6h' || tjColab === '4h' ? tjColab : '8h'
       ) as TipoJornadaPonto
-      const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha, tipoJornadaFech)
+      // VIGÊNCIA 5x2 (14/12/2026): fim do lanche de 30 min na 6h pós-vigência —
+      // a validação do modal conhece a escala da loja atuante da folha.
+      const bloqueiosIntervalo = validarIntervalosCLTGrade(
+        lancamentosFolha,
+        tipoJornadaFech,
+        resolverEscala5x2Loja(loja as any) ? '5x2' : '12x36',
+      )
       if (bloqueiosIntervalo.length > 0) {
         toast.error(
           `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,

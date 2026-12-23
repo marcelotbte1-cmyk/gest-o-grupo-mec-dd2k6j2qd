@@ -979,7 +979,7 @@ export async function salvarGradePonto(
 
   // VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (bloqueia salvamento com mensagem exata)
   // Exceção 6h: passa o tipo de jornada do colaborador (dia até 7h aceita 15–30 min).
-  const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosJanela, tipoJornada)
+  const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosJanela, tipoJornada, escalaLoja)
   if (bloqueiosIntervalo.length > 0) {
     throw new Error(
       `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
@@ -1272,7 +1272,13 @@ export async function fecharFolhaPonto(dados: {
   let lancamentosFolha = await listarLancamentosFolha(dados.folhaId)
   // Exceção 6h: o tipo de jornada vem do cadastro do colaborador da folha.
   const tipoJornadaFech = await resolverTipoJornadaFolha(dados.folhaId)
-  const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha, tipoJornadaFech)
+  const bloqueiosIntervalo = validarIntervalosCLTGrade(
+    lancamentosFolha,
+    tipoJornadaFech,
+    // VIGÊNCIA 5x2 (14/12/2026): fim do lanche de 30 min na 6h — a validação do
+    // fechamento conhece a escala da loja atuante da folha.
+    resolverEscala5x2Loja(folha.expand?.loja_atuante_id as any) ? '5x2' : '12x36',
+  )
   if (bloqueiosIntervalo.length > 0) {
     throw new Error(
       `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,
@@ -1801,7 +1807,13 @@ export async function editarFolhaPontoAdmin(dados: {
     const lancamentosFolha = await listarLancamentosFolha(dados.folhaId)
     // Exceção 6h: o tipo de jornada vem do cadastro do colaborador da folha.
     const tipoJornadaAdmin = await resolverTipoJornadaFolha(dados.folhaId)
-    const bloqueiosIntervalo = validarIntervalosCLTGrade(lancamentosFolha, tipoJornadaAdmin)
+    const bloqueiosIntervalo = validarIntervalosCLTGrade(
+      lancamentosFolha,
+      tipoJornadaAdmin,
+      // VIGÊNCIA 5x2 (14/12/2026): fim do lanche de 30 min na 6h — a validação da
+      // edição administrativa conhece a escala da loja atuante da folha.
+      resolverEscala5x2Loja(folhaAnterior.expand?.loja_atuante_id as any) ? '5x2' : '12x36',
+    )
     if (bloqueiosIntervalo.length > 0) {
       throw new Error(
         `BLOQUEIO CLT — INTERVALO INTRAJORNADA INSUFICIENTE: ${montarMensagemBloqueioIntervalos(bloqueiosIntervalo)}`,

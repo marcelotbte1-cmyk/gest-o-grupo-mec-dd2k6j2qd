@@ -1100,6 +1100,8 @@ export function FolhaPontoGrade() {
     const bloqueiosIntervaloAutosave = validarIntervalosCLTGrade(
       lancamentos,
       tipoJornadaColaborador,
+      // VIGÊNCIA 5x2 (14/12/2026): fim do lanche de 30 min na 6h pós-vigência.
+      escalaFolha,
     )
     if (bloqueiosIntervaloAutosave.length > 0) {
       setStatusAutosave('ocioso')
@@ -1881,6 +1883,8 @@ export function FolhaPontoGrade() {
     const bloqueiosIntervalo = validarIntervalosCLTGrade(
       lancamentosAtualizados,
       tipoJornadaColaborador,
+      // VIGÊNCIA 5x2 (14/12/2026): fim do lanche de 30 min na 6h pós-vigência.
+      escalaFolha,
     )
     if (bloqueiosIntervalo.length > 0) {
       toast.error(

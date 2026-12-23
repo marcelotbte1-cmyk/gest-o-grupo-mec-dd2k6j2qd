@@ -225,8 +225,22 @@ export function obterJornadaDiariaPrevistaMinutos(
   ehFolgaOuFeriadoSemEscala = false,
   sabadoSemLimite4h = false,
   jornada440 = false,
+  escala?: EscalaPonto,
+  dataIso?: string,
 ): number {
   if (ehFolgaOuFeriadoSemEscala) return 0
+
+  // ESCALA 5x2 (vigência 14/12/2026): 42h semanais ÷ 5 dias = 8:24 (504 min)
+  // para jornada '8h' e 36h ÷ 5 = 7:12 (432 min) para jornada '6h', em QUALQUER
+  // dia da semana (as folgas da 5x2 rotacionam — sem exceção de sábado).
+  // Datas ANTERIORES à vigência mantêm a régua antiga da 6x1 mesmo em folha 5x2;
+  // a 12/36 (720 min) é tratada antes pelo motor e não passa por aqui.
+  const dataApenas = (dataIso || '').split(/[T\s]/)[0]
+  if (normalizarEscalaPonto(escala) === '5x2' && dataApenas && dataApenas >= VIGENCIA_ESCALA_5X2) {
+    if (tipoJornada === '6h') return JORNADA_DIARIA_5X2_6H_MINUTOS
+    if (tipoJornada === '8h') return JORNADA_DIARIA_5X2_8H_MINUTOS
+    // demais (ex.: '4h'): mantém a régua antiga
+  }
 
   if (tipoJornada === '6h') {
     return 6 * 60 // 360 min
@@ -722,6 +736,9 @@ export function recalcularEValidarGrade(
             false,
             sabadoSemLimite4h,
             jornada440,
+            // ESCALA 5x2 + DATA: régua 8:24/7:12 só a partir da vigência 14/12/2026.
+            escalaEfetiva,
+            clone.data,
           )
 
     // (A) TRÊS TIPOS DE FOLGA + LEGADOS:
@@ -1034,7 +1051,7 @@ export function recalcularEValidarGrade(
       // serviços (salvarGradePonto / fecharFolhaPonto / editarFolhaPontoAdmin)
       // e da validação de fechamento; a cópia inline ANTIGA não conhecia o tipo
       // de jornada e acusava 1h indevidamente em dia de 6h15 com 30 min.
-      const validIntervalo = validarIntervaloCLT(clone, tipoJornada)
+      const validIntervalo = validarIntervaloCLT(clone, tipoJornada, escalaEfetiva, clone.data)
       if (validIntervalo.bloqueado) {
         inconsistencias.push({
           tipo: 'intervalo_curto',

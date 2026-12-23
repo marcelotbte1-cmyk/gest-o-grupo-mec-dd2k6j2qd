@@ -1,5 +1,9 @@
 import type { PontoLancamentoDiario, TipoJornadaPonto } from '@/types'
-import { calcularHorasTrabalhadasDia } from './pontoCalculos'
+import {
+  calcularHorasTrabalhadasDia,
+  normalizarEscalaPonto,
+  VIGENCIA_ESCALA_5X2,
+} from './pontoCalculos'
 
 /**
  * VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (compartilhada por toda a rotina de folha de ponto):
@@ -51,6 +55,8 @@ export interface ResultadoValidacaoIntervaloCLT {
 export function validarIntervaloCLT(
   lanc: Partial<PontoLancamentoDiario>,
   tipoJornada?: TipoJornadaPonto,
+  escala?: string,
+  dataIso?: string,
 ): ResultadoValidacaoIntervaloCLT {
   const { trabalhadoMinutos, intervaloTotalMinutos, incompleto } = calcularHorasTrabalhadasDia(lanc)
 
@@ -109,7 +115,16 @@ export function validarIntervaloCLT(
   //   (bloqueia somente abaixo de 15 min);
   // - acima de 1h extra (dia acima de 7h): 1 hora de almoço obrigatória.
   // Demais regimes mantêm a regra atual (até 6h: 15 min; acima de 6h: 1h).
-  if (String(tipoJornada || '') === '6h') {
+  //
+  // VIGÊNCIA DA ESCALA 5x2 (14/12/2026): a exceção do lanche de 30 min DEIXA de
+  // valer para dias >= 14/12/2026 em folha 5x2 — o dia da 6h passa a ter mais de
+  // 7h de jornada (prevista 7:12) e exige o mínimo CLT geral de 1h de almoço,
+  // sem exceção. Datas anteriores mantêm a régua antiga (lanche 15–30 min).
+  const lanche30ExcecaoAtiva = !(
+    normalizarEscalaPonto(escala) === '5x2' &&
+    (dataIso || '').split(/[T\s]/)[0] >= VIGENCIA_ESCALA_5X2
+  )
+  if (String(tipoJornada || '') === '6h' && lanche30ExcecaoAtiva) {
     if (trabalhadoMinutos <= 7 * 60) {
       const bloqueado = intervaloTotalMinutos < 15
       return {
@@ -162,10 +177,16 @@ export function validarIntervaloCLT(
 export function validarIntervalosCLTGrade(
   lancamentos: Partial<PontoLancamentoDiario>[],
   tipoJornada?: TipoJornadaPonto,
+  escala?: string,
 ): { data: string; diaSemana: string; mensagem: string }[] {
   const bloqueios: { data: string; diaSemana: string; mensagem: string }[] = []
   for (const lanc of lancamentos || []) {
-    const r = validarIntervaloCLT(lanc, tipoJornada)
+    const r = validarIntervaloCLT(
+      lanc,
+      tipoJornada,
+      escala,
+      lanc.data ? String(lanc.data).split(/[T\s]/)[0] : undefined,
+    )
     if (r.bloqueado) {
       bloqueios.push({
         data: lanc.data ? String(lanc.data).split(/[T\s]/)[0] : '',
