@@ -51,6 +51,15 @@ export async function carregarPesosPropostosParaGeracao(
  * a Nª ocorrência do mesmo dia da semana no mês futuro corresponde à Nª
  * ocorrência do mesmo dia da semana no mês histórico (mesmo mês, ano anterior).
  * Dias sem equivalente (ex.: 5ª segunda) ficam fora do mapa.
+ *
+ * EXCEÇÃO NATAL (dezembro): para datas de dezembro dentro de ±7 dias de 25/12
+ * (18 a 31/12), o mapeamento é por DISTÂNCIA em relação a 25/12 e não posicional,
+ * preservando a estação de Natal: dias ANTES de 25/12 mapeiam para a data de 2025
+ * com a mesma distância antes de 25/12/2025 (24/12→24/12, 21/12→22/12) e dias
+ * DEPOIS mapeiam com a mesma distância depois de 25/12/2025 (26/12→26/12,
+ * 28/12→29/12). O próprio 25/12 não é mapeado (fica fechado, sem base histórica).
+ * Se a data-alvo de 2025 não existir na competência histórica, cai no
+ * comportamento posicional atual.
  */
 export function mapearDatasEquivalentes2025(
   competenciaFutura: string,
@@ -79,7 +88,23 @@ export function mapearDatasEquivalentes2025(
     inversoHistorico.set(chave, data)
   }
 
+  const datasHistoricas = new Set(dataHistoricaPorChave.keys())
+  const [anoFutStr, mesFutStr] = competenciaFutura.split('-').map((v) => parseInt(v, 10))
+  const [anoHistStr] = competenciaHistorica.split('-').map((v) => parseInt(v, 10))
+
   for (const [dataFutura, chave] of chavePorDataFutura.entries()) {
+    // Exceção Natal: dezembro, dias 18 a 31, mapeamento por distância de 25/12
+    if (mesFutStr === 12 && anoFutStr === anoHistStr + 1) {
+      const diaFut = parseInt(dataFutura.substring(8, 10), 10)
+      if (diaFut >= 18 && diaFut <= 31) {
+        if (diaFut !== 25) {
+          const alvoDia = 25 + (diaFut - 25) // preserva sinal e distância
+          const alvo = `${anoHistStr}-12-${String(alvoDia).padStart(2, '0')}`
+          if (datasHistoricas.has(alvo)) mapa.set(dataFutura, alvo)
+        }
+        continue // 25/12 e alvos fora do mês histórico seguem sem mapeamento especial
+      }
+    }
     const dataHist = inversoHistorico.get(chave)
     if (dataHist) mapa.set(dataFutura, dataHist)
   }
