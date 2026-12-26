@@ -828,13 +828,18 @@ export function calcularDistribuicaoFuturaPura(params: {
     // Proporção final (dias fechados recebem peso 0; dias abertos rateiam proporcionalmente)
     const proporcao = d.aberto && somaPesosAbertos > 0 ? d.pesoBase / somaPesosAbertos : 0
 
-    const pesoFinalPct = Math.round(proporcao * 10000) / 100
-
     const metaFatDia = proposto
       ? Math.round(proposto.metaFaturamentoDia * 100) / 100
       : d.aberto
         ? Math.round(metas.metaFaturamentoMensal * proporcao * 100) / 100
         : 0
+
+    // Peso do dia é sempre meta_faturamento_dia ÷ meta mensal, para que o peso gravado
+    // acompanhe a meta gravada (no modo proposto a meta vem da proposta, não da proporção histórica)
+    const pesoFinalPct =
+      proposto && metas.metaFaturamentoMensal > 0
+        ? Math.round((metaFatDia / metas.metaFaturamentoMensal) * 10000) / 100
+        : Math.round(proporcao * 10000) / 100
     const metaMecDia = proposto
       ? d.aberto && metas.metaMecMensal
         ? Math.round(metas.metaMecMensal * proporcaoPropostos(d.dia) * 100) / 100
