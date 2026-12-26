@@ -561,10 +561,21 @@ export function calcularMediasOcorrenciasAnteriores(
  */
 export const CHAVE_CONFIG_PESOS_DIARIOS_2025 = 'pesos_diarios_2025'
 
+/**
+ * Versão da regra de geração dos pesos propostos. Propostas gravadas sem este
+ * marcador (ou com versão diferente) foram geradas por um motor antigo — ex.:
+ * mapeamento posicional puro, sem a EXCEÇÃO NATAL — e são DESCARTADAS no
+ * carregamento (garantirPesosDiarios2025 recalcula do zero). Bumpar sempre que
+ * a regra de geração mudar.
+ */
+export const REGRA_VERSAO_PESOS_2025 = 'natal-proximidade-v2'
+
 export interface PesosDiarios2025 {
   competencia: string
   gravadoEm: string
   fator: number
+  /** Versão da regra de geração (REGRA_VERSAO_PESOS_2025); ausente = motor antigo */
+  regraVersao?: string
   /** mapa data 'YYYY-MM-DD' → peso (venda 2025) */
   pesos: Record<string, number>
 }
@@ -583,6 +594,7 @@ export async function salvarPesosDiarios2025(
     competencia: proposta.competencia,
     gravadoEm,
     fator: proposta.fator,
+    regraVersao: REGRA_VERSAO_PESOS_2025,
     pesos,
   }
   const jsonStr = JSON.stringify(payload)
@@ -636,6 +648,28 @@ export async function obterPesosDiarios2025(
     })
     if (list.length === 0) return null
     const reg = list[0]
+    // Compatibilidade: JSON no campo valor (fonte da regraVersao)
+    const parsedValor = (() => {
+      if (!reg.valor) return null
+      try {
+        return JSON.parse(reg.valor) as PesosDiarios2025
+      } catch {
+        return null
+      }
+    })()
+    // A proposta só é reaproveitada quando foi gerada pelo motor ATUAL
+    // (regraVersao = REGRA_VERSAO_PESOS_2025). Sem marcador, ou com versão
+    // diferente (ex.: mapeamento posicional antigo, sem a exceção de Natal),
+    // DESCARTAR: o chamador (garantirPesosDiarios2025) recalcula do zero e
+    // regrava com a versão nova.
+    const regraVersao = parsedValor?.regraVersao || ''
+    if (regraVersao !== REGRA_VERSAO_PESOS_2025) {
+      console.warn(
+        `[pesos2025] loja ${lojaId}: proposta gravada sem regraVersao válida ` +
+          `('${regraVersao || 'ausente'}' ≠ '${REGRA_VERSAO_PESOS_2025}') — descartada, será recalculada.`,
+      )
+      return null
+    }
     // Formato preferencial: campos dedicados
     if (
       reg.pesos_diarios_propostos &&
@@ -646,13 +680,12 @@ export async function obterPesosDiarios2025(
         competencia: reg.pesos_diarios_competencia || '',
         gravadoEm: reg.pesos_diarios_gravado_em || '',
         fator: Number(reg.pesos_diarios_fator) || 1,
+        regraVersao,
         pesos: reg.pesos_diarios_propostos,
       }
     }
-    // Compatibilidade: JSON no campo valor
-    if (reg.valor) {
-      const parsed = JSON.parse(reg.valor) as PesosDiarios2025
-      return parsed
+    if (parsedValor) {
+      return { ...parsedValor, regraVersao }
     }
   } catch (err) {
     console.warn('Erro ao ler pesos diários 2025 da loja:', err)
