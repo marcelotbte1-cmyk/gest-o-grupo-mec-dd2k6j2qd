@@ -55,9 +55,12 @@ export async function carregarPesosPropostosParaGeracao(
  * EXCEÇÃO NATAL (dezembro): para datas de dezembro dentro de ±7 dias de 25/12
  * (18 a 31/12), o mapeamento é por DISTÂNCIA em relação a 25/12 e não posicional,
  * preservando a estação de Natal: dias ANTES de 25/12 mapeiam para a data de 2025
- * com a mesma distância antes de 25/12/2025 (24/12→24/12, 21/12→22/12) e dias
- * DEPOIS mapeiam com a mesma distância depois de 25/12/2025 (26/12→26/12,
- * 28/12→29/12). O próprio 25/12 não é mapeado (fica fechado, sem base histórica).
+ * com a mesma distância antes de 25/12/2025 (24/12→24/12) e dias DEPOIS com a
+ * mesma distância depois de 25/12/2025 (26/12→26/12). Quando o alvo de 2025 é
+ * DOMINGO, desloca +1 dia para preservar o dia da semana (21/12/2026 seg→22/12/2025
+ * seg; 28/12/2026 seg→29/12/2025 seg) — o pico pré-Natal nunca vaza para a
+ * semana pós-Natal e vice-versa. O próprio 25/12 não é mapeado (fica fechado,
+ * sem base histórica).
  * Se a data-alvo de 2025 não existir na competência histórica, cai no
  * comportamento posicional atual.
  */
@@ -99,7 +102,17 @@ export function mapearDatasEquivalentes2025(
       if (diaFut >= 18 && diaFut <= 31) {
         if (diaFut !== 25) {
           const alvoDia = 25 + (diaFut - 25) // preserva sinal e distância
-          const alvo = `${anoHistStr}-12-${String(alvoDia).padStart(2, '0')}`
+          let alvo = `${anoHistStr}-12-${String(alvoDia).padStart(2, '0')}`
+          if (alvoDia >= 1 && alvoDia <= 31) {
+            // Alvo caindo em DOMINGO em 2025-12 desloca +1 dia para preservar o
+            // dia da semana do mês futuro (o Natal muda de dia da semana entre
+            // os anos): 21/12/2026 (seg) → 22/12/2025 (seg); 28/12/2026 (seg)
+            // → 29/12/2025 (seg). 24/12 e 26/12 não são domingo e ficam fixos.
+            const wdAlvo = new Date(Date.UTC(anoHistStr, 11, alvoDia, 12)).getUTCDay()
+            if (wdAlvo === 0 && alvoDia + 1 <= 31) {
+              alvo = `${anoHistStr}-12-${String(alvoDia + 1).padStart(2, '0')}`
+            }
+          }
           if (datasHistoricas.has(alvo)) mapa.set(dataFutura, alvo)
         }
         continue // 25/12 e alvos fora do mês histórico seguem sem mapeamento especial

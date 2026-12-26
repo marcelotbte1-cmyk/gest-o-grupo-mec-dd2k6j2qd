@@ -4,14 +4,17 @@ import {
   encontrarDataEquivalente2025,
   diaFechadoPeloEquivalente2025,
 } from '@/shared/metas-regra-definitiva'
+import { mapearDatasEquivalentes2025 } from './metasDistribuicaoPesos2025'
 
 /**
  * Pesos diários propostos a partir do realizado de 2025 (alinhamento posicional).
  *
  * Conceito: para cada data do mês vigente, localiza no MESMO mês de 2025 o dia
  * posicionalmente equivalente — a Nª ocorrência do mesmo dia da semana
- * (1ª segunda ↔ 1ª segunda, 2ª sexta ↔ 2ª sexta, independentemente do número do dia).
- * O peso base de cada dia é o realizado_faturamento_dia desse dia de 2025.
+ * (1ª segunda ↔ 1ª segunda, 2ª sexta ↔ 2ª sexta, independentemente do número do dia),
+ * com EXCEÇÃO NATAL em dezembro (dias 18-31 mapeados por distância de 25/12, fonte
+ * única mapearDatasEquivalentes2025). O peso base de cada dia é o
+ * realizado_faturamento_dia desse dia de 2025.
  */
 
 export interface DiaPesoProposto {
@@ -249,7 +252,6 @@ export async function proporPesosComBase2025(
   const anoAtual = parseInt(anoStr, 10)
   const mes = parseInt(mesStr, 10)
   const competencia2025 = `2025-${String(mes).padStart(2, '0')}`
-  const totalDias2025 = new Date(2025, mes, 0).getDate()
   const totalDiasAtual = new Date(anoAtual, mes, 0).getDate()
 
   // 1. Realizado diário de 2025 (metas_distribuicao_diaria importadas da planilha 12.METAS)
@@ -330,13 +332,12 @@ export async function proporPesosComBase2025(
   }
 
   const mapaAtual = ocorrenciaDe(anoAtual, mes, totalDiasAtual)
-  const mapa2025 = ocorrenciaDe(2025, mes, totalDias2025)
 
-  // Inverso: em 2025, qual data tem o dado dia da semana na Nª ocorrência
-  const inverso2025 = new Map<string, string>()
-  for (const [data, info] of mapa2025.entries()) {
-    inverso2025.set(`${info.diaSemana}:${info.ocorrencia}`, data)
-  }
+  // Mapa data→equivalente 2025: reutiliza a REGRA DEFINITIVA compartilhada
+  // (mapearDatasEquivalentes2025) — alinhamento posicional de dia da semana +
+  // EXCEÇÃO NATAL em dezembro (dias 18-31 por distância de 25/12, com +1 dia
+  // quando o alvo de 2025 é domingo). Fonte única: metasDistribuicaoPesos2025.ts.
+  const mapaEquivalente2025 = mapearDatasEquivalentes2025(competencia, competencia2025)
 
   // Média dos realizados (faturamento e tickets) das ocorrências ANTERIORES do mesmo
   // dia da semana em 2025, por data do mês vigente (fallback para dias sem equivalente)
@@ -362,7 +363,7 @@ export async function proporPesosComBase2025(
     let peso = 0
     let origem: DiaPesoProposto['origemPeso'] = 'zero_sem_venda'
 
-    const data2025Equivalente = inverso2025.get(`${info.diaSemana}:${info.ocorrencia}`) || null
+    const data2025Equivalente = mapaEquivalente2025.get(dataAtual) || null
 
     if (data2025Equivalente) {
       dataEquivalente = data2025Equivalente
