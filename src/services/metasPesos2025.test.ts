@@ -186,6 +186,77 @@ describe('proporPesosComBase2025', () => {
     expect(res.total2025).toBe(3000)
   })
 
+  it('Natal: 28/12/2026 mapeia para 29/12/2025 (semana pós-Natal, +1 dia do domingo de 2025)', async () => {
+    // Posicional daria 22/12/2025 (4ª segunda); a regra Natal manda para a
+    // semana pós-Natal: 28/12/2026 (seg) → 29/12/2025 (seg, pois 28/12/2025 é domingo).
+    registrarDias2025('loja-natal-28', '2025-12', {
+      22: 71010.04,
+      23: 32000,
+      29: 9984.2,
+      30: 8000,
+    })
+    metasMensaisPorLoja['loja-natal-28'] = [{ competencia: '2026-12', meta_1: 1240100 }]
+
+    const res = await proporPesosComBase2025('loja-natal-28', '2026-12')
+    const dia28 = res.dias.find((d) => d.dia === 28)!
+    expect(dia28.diaSemana).toBe('Segunda')
+    expect(dia28.dataEquivalente2025).toBe('2025-12-29')
+    expect(dia28.venda2025).toBe(9984.2)
+    expect(dia28.origemPeso).toBe('posicional')
+    // 22/12/2026 (terça) está DENTRO da janela do Natal (18-31): mapeia por
+    // distância de 25/12 (−3 dias) para 22/12/2025 — pico pré-Natal preservado.
+    const dia22 = res.dias.find((d) => d.dia === 22)!
+    expect(dia22.diaSemana).toBe('Terça')
+    expect(dia22.dataEquivalente2025).toBe('2025-12-22')
+    expect(dia22.venda2025).toBe(71010.04)
+  })
+
+  it('Natal: 21/12/2026 mapeia para 22/12/2025 (pico pré-Natal, +1 dia do domingo de 2025)', async () => {
+    // Posicional daria 15/12/2025 (3ª segunda); a regra Natal manda para
+    // 22/12/2025 (seg) — 21/12/2025 é domingo e desloca +1. O dia 21/12/2025
+    // precisa ter realizado na base para a checagem de abertura manter aberto.
+    registrarDias2025('loja-natal-21', '2025-12', { 21: 60000, 22: 71010.04, 15: 40000 })
+    metasMensaisPorLoja['loja-natal-21'] = [{ competencia: '2026-12', meta_1: 1240100 }]
+
+    const res = await proporPesosComBase2025('loja-natal-21', '2026-12')
+    const dia21 = res.dias.find((d) => d.dia === 21)!
+    expect(dia21.diaSemana).toBe('Segunda')
+    expect(dia21.dataEquivalente2025).toBe('2025-12-22')
+    expect(dia21.venda2025).toBe(71010.04)
+    expect(dia21.origemPeso).toBe('posicional')
+  })
+
+  it('Natal: 24/12/2026 mapeia para 24/12/2025 (véspera, mesma distância de 25/12)', async () => {
+    // Posicional daria 25/12/2025 (4ª quinta) — o próprio Natal; a regra
+    // distância manda para a véspera 24/12/2025.
+    registrarDias2025('loja-natal-24', '2025-12', { 24: 50000, 25: 0 })
+    metasMensaisPorLoja['loja-natal-24'] = [{ competencia: '2026-12', meta_1: 1240100 }]
+
+    const res = await proporPesosComBase2025('loja-natal-24', '2026-12')
+    const dia24 = res.dias.find((d) => d.dia === 24)!
+    expect(dia24.diaSemana).toBe('Quinta')
+    expect(dia24.dataEquivalente2025).toBe('2025-12-24')
+    expect(dia24.venda2025).toBe(50000)
+    expect(dia24.origemPeso).toBe('posicional')
+    // 26/12/2026 (sábado) → 26/12/2025 (sábado, mesma distância pós-Natal)
+    const dia26 = res.dias.find((d) => d.dia === 26)!
+    expect(dia26.dataEquivalente2025).toBe('2025-12-26')
+  })
+
+  it('Natal: 25/12/2026 permanece fechado, sem data equivalente e peso 0', async () => {
+    // Base 2025 sem movimento registrado no dia 25 (e sem meta) — mas com
+    // outros dias para existir base diária.
+    registrarDias2025('loja-natal-25', '2025-12', { 24: 50000, 26: 30000, 29: 9984.2 })
+    metasMensaisPorLoja['loja-natal-25'] = [{ competencia: '2026-12', meta_1: 1240100 }]
+
+    const res = await proporPesosComBase2025('loja-natal-25', '2026-12')
+    const dia25 = res.dias.find((d) => d.dia === 25)!
+    expect(dia25.dataEquivalente2025).toBeNull()
+    expect(dia25.venda2025).toBe(0)
+    expect(dia25.peso).toBe(0)
+    expect(dia25.origemPeso).toBe('zero_fechado')
+  })
+
   it('formatarFatorCrescimento formata com sinal e vírgula', () => {
     expect(formatarFatorCrescimento(1.14)).toBe('+14,0% sobre 2025')
     expect(formatarFatorCrescimento(1)).toBe('0,0% sobre 2025')
