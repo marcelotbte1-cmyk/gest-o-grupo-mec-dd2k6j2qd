@@ -227,6 +227,9 @@ onRecordUpdate((e) => {
         if (tipoDiaF === 'ferias') {
           return e.json(400, 'Dia em período de férias')
         }
+        if (tipoDiaF === 'feriado_nao_trabalhado') {
+          return e.json(400, 'Feriado não trabalhado: dia sem batidas (loja fechada)')
+        }
       }
     } catch (erroFuturo) {
       console.warn(

@@ -440,11 +440,14 @@ export function AssinaturaFolhaPontoPublica() {
                 <tbody className="divide-y divide-slate-100">
                   {lancamentos.map((item, idx) => {
                     const saldoDia = item.saldo_dia_minutos || 0
+                    const ehFeriadoNaoTrab = item.tipo_dia === 'feriado_nao_trabalhado'
+                    const ehSemHoras =
+                      item.eh_folga || item.tipo_dia === 'afastado' || ehFeriadoNaoTrab
                     return (
                       <tr
                         key={item.id || idx}
                         className={
-                          item.eh_folga
+                          item.eh_folga || ehFeriadoNaoTrab
                             ? 'bg-slate-50/80 text-slate-400'
                             : idx % 2 === 0
                               ? 'bg-white'
@@ -458,9 +461,11 @@ export function AssinaturaFolhaPontoPublica() {
                         <td className="py-1.5 px-2 text-center font-mono">
                           {item.tipo_dia === 'afastado'
                             ? 'AFASTADO'
-                            : item.eh_folga
-                              ? 'FOLGA'
-                              : item.entrada || '--:--'}
+                            : ehFeriadoNaoTrab
+                              ? 'FERIADO'
+                              : item.eh_folga
+                                ? 'FOLGA'
+                                : item.entrada || '--:--'}
                         </td>
                         <td className="border border-slate-300 px-2 py-1.5 text-center text-slate-600 font-mono">
                           {item.tipo_dia === 'afastado'
@@ -489,23 +494,21 @@ export function AssinaturaFolhaPontoPublica() {
                         <td className="border border-slate-300 px-2 py-1.5 text-center font-mono font-medium text-slate-900">
                           {item.tipo_dia === 'afastado'
                             ? 'AFASTADO'
-                            : item.eh_folga
-                              ? 'FOLGA'
-                              : item.saida || '--:--'}
+                            : ehFeriadoNaoTrab
+                              ? 'FERIADO'
+                              : item.eh_folga
+                                ? 'FOLGA'
+                                : item.saida || '--:--'}
                         </td>
                         <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-700">
-                          {item.eh_folga || item.tipo_dia === 'afastado'
-                            ? '-'
-                            : minutosParaHora(item.horas_trabalhadas_minutos)}
+                          {ehSemHoras ? '-' : minutosParaHora(item.horas_trabalhadas_minutos)}
                         </td>
                         <td className="border border-slate-300 px-2 py-1.5 text-right font-mono text-slate-500">
-                          {item.eh_folga || item.tipo_dia === 'afastado'
-                            ? '-'
-                            : minutosParaHora(item.jornada_prevista_minutos)}
+                          {ehSemHoras ? '-' : minutosParaHora(item.jornada_prevista_minutos)}
                         </td>
                         <td
                           className={`border border-slate-300 px-2 py-1.5 text-right font-mono font-semibold ${
-                            item.eh_folga || item.tipo_dia === 'afastado'
+                            ehSemHoras
                               ? 'text-slate-400'
                               : saldoDia > 0
                                 ? 'text-emerald-700'
@@ -514,9 +517,7 @@ export function AssinaturaFolhaPontoPublica() {
                                   : 'text-slate-600'
                           }`}
                         >
-                          {item.eh_folga || item.tipo_dia === 'afastado'
-                            ? '-'
-                            : minutosParaHora(saldoDia, true)}
+                          {ehSemHoras ? '-' : minutosParaHora(saldoDia, true)}
                         </td>
                         <td className="py-1.5 px-2 text-center text-[10px]">
                           {item.banco_tipo === 'feriado'

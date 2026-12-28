@@ -878,6 +878,23 @@ export function recalcularEValidarGrade(
       return clone
     }
 
+    // (B.1) FERIADO NÃO TRABALHADO (loja fechada no feriado — shopping 25/12 e
+    // 01/01, rua sem campanha): dia sem trabalho que NÃO conta como NADA —
+    // sem previsto, sem trabalhado, sem saldo, SEM abatimento de Banco de Horas
+    // e SEM gerar 'Horas a Descontar' (diferente de Folga semanal, que tem
+    // prevista 6h/8h, e de Compensação de feriado, que abate do banco).
+    if (tipoDia === 'feriado_nao_trabalhado') {
+      clone.horas_trabalhadas_minutos = 0
+      clone.horas_justificadas_minutos = 0
+      clone.jornada_prevista_minutos = 0
+      clone.credito_minutos = 0
+      clone.debito_minutos = 0
+      clone.saldo_dia_minutos = 0
+      clone.horas_compensar_minutos = 0
+      clone.inconsistencias = []
+      return clone
+    }
+
     // (B.2) FÉRIAS PROGRAMADAS (tipo_dia 'ferias', migração 0224):
     // dia de férias NÃO é falta e NÃO movimenta saldo de horas —
     // horas zeradas, sem crédito/débito, sem banco de horas, sem inconsistências.
@@ -1105,8 +1122,16 @@ export function recalcularEValidarGrade(
     const diaAtual = atualizados[i]
     const diaSeguinte = atualizados[i + 1]
 
-    const diaAtualTrabalho = diaAtual.tipo_dia === 'trabalho' && !diaAtual.eh_folga
-    const diaSeguinteTrabalho = diaSeguinte.tipo_dia === 'trabalho' && !diaSeguinte.eh_folga
+    // Feriado não trabalhado não tem jornada: nunca participa da checagem de
+    // descanso interjornada (o tipo é zerado pelo motor antes de aqui chegar).
+    const diaAtualTrabalho =
+      diaAtual.tipo_dia === 'trabalho' &&
+      diaAtual.tipo_dia !== 'feriado_nao_trabalhado' &&
+      !diaAtual.eh_folga
+    const diaSeguinteTrabalho =
+      diaSeguinte.tipo_dia === 'trabalho' &&
+      diaSeguinte.tipo_dia !== 'feriado_nao_trabalhado' &&
+      !diaSeguinte.eh_folga
 
     if (diaAtualTrabalho && diaSeguinteTrabalho && diaAtual.saida && diaSeguinte.entrada) {
       const sMinutos = horaParaMinutos(diaAtual.saida)

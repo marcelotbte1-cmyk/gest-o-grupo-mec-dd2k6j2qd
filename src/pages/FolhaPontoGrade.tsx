@@ -1462,7 +1462,7 @@ export function FolhaPontoGrade() {
     })
   }
 
-  // Alteração de Tipo de Dia (Trabalho, Folga semanal, Folga banco horas, Compensação de Feriado, Falta Injustificada, Falta Justificada, Afastado, Férias)
+  // Alteração de Tipo de Dia (Trabalho, Folga semanal, Folga banco horas, Compensação de Feriado, Feriado não trabalhado, Falta Injustificada, Falta Justificada, Afastado, Férias)
   const handleAlterarTipoDia = (
     index: number,
     novoTipo:
@@ -1472,6 +1472,7 @@ export function FolhaPontoGrade() {
       | 'folga_banco_horas'
       | 'folga_feriado'
       | 'folga_compensatoria'
+      | 'feriado_nao_trabalhado'
       | 'falta_injustificada'
       | 'falta_justificada'
       | 'afastado'
@@ -1537,6 +1538,27 @@ export function FolhaPontoGrade() {
         atualizado.intervalo2_saida = ''
         atualizado.intervalo2_retorno = ''
         atualizado.saida = ''
+      } else if (novoTipo === 'feriado_nao_trabalhado') {
+        // Feriado não trabalhado: dia sem trabalho que NÃO conta como nada —
+        // sem previsto, sem trabalhado, sem saldo, sem abater Banco de Horas e
+        // sem gerar 'Horas a Descontar'. NÃO marca eh_folga (não é folga 5x2 e
+        // não reinicia a contagem de dias diretos como folga); batidas zeradas,
+        // o motor recalcula e zera tudo.
+        atualizado.eh_folga = false
+        atualizado.entrada = ''
+        atualizado.intervalo1_saida = ''
+        atualizado.intervalo1_retorno = ''
+        atualizado.intervalo2_saida = ''
+        atualizado.intervalo2_retorno = ''
+        atualizado.saida = ''
+        atualizado.horas_trabalhadas_minutos = 0
+        atualizado.horas_justificadas_minutos = 0
+        atualizado.jornada_prevista_minutos = 0
+        atualizado.credito_minutos = 0
+        atualizado.debito_minutos = 0
+        atualizado.saldo_dia_minutos = 0
+        atualizado.horas_compensar_minutos = 0
+        atualizado.banco_tipo = 'normal'
       } else if (novoTipo === 'falta_injustificada') {
         atualizado.eh_folga = false
         atualizado.entrada = ''
@@ -2822,6 +2844,10 @@ export function FolhaPontoGrade() {
             <strong>Compensação de Feriado:</strong> folga que abate do saldo de feriados
           </span>
           <span>
+            <strong>Feriado não trabalhado:</strong> loja fechada no feriado — dia zerado, sem
+            previsto e sem abater nada
+          </span>
+          <span>
             <strong>Férias:</strong> dia de férias (saldo zero, sem débito)
           </span>
           <span>
@@ -3053,6 +3079,7 @@ export function FolhaPontoGrade() {
                           <option value="folga_semanal">Folga semanal</option>
                           <option value="folga_banco_horas">Folga banco horas</option>
                           <option value="folga_feriado">Compensação de Feriado</option>
+                          <option value="feriado_nao_trabalhado">Feriado não trabalhado</option>
                           <option value="ferias">Férias</option>
                           <option value="falta_injustificada">Falta Injust.</option>
                           <option value="falta_justificada">Falta Just.</option>
@@ -3446,6 +3473,12 @@ export function FolhaPontoGrade() {
                                     Compensação de Feriado (-
                                     {minutosParaHora(item.jornada_prevista_minutos)} débito saldo
                                     feriados)
+                                  </span>
+                                )}
+
+                                {item.tipo_dia === 'feriado_nao_trabalhado' && (
+                                  <span className="text-xs italic text-slate-500">
+                                    Feriado não trabalhado (loja fechada)
                                   </span>
                                 )}
 

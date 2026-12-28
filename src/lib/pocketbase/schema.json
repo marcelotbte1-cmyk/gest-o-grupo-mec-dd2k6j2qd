@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-26T19:06:50.036Z",
+  "generatedAt": "2026-12-28T00:47:17.676Z",
   "collections": [
     {
       "name": "users",
@@ -4374,7 +4374,8 @@
             "falta_injustificada",
             "falta_justificada",
             "afastado",
-            "ferias"
+            "ferias",
+            "feriado_nao_trabalhado"
           ]
         },
         {

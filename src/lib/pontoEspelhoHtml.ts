@@ -19,19 +19,35 @@ export function gerarHtmlEspelhoPontoAssinado(
     .map((l) => {
       const saldoDia = l.saldo_dia_minutos || 0
       const ehAfastado = l.tipo_dia === 'afastado'
-      const ehSemHoras = l.eh_folga || ehAfastado || l.tipo_dia === 'falta_justificada'
+      // Feriado não trabalhado: dia sem trabalho que não conta como nada —
+      // prevista 00:00, sem trabalhado, sem saldo e sem horas no espelho.
+      const ehFeriadoNaoTrab = l.tipo_dia === 'feriado_nao_trabalhado'
+      const ehSemHoras =
+        l.eh_folga || ehAfastado || ehFeriadoNaoTrab || l.tipo_dia === 'falta_justificada'
       const saldoFormatado = ehSemHoras ? '-' : minutosParaHora(saldoDia, true)
       const horasTrab = ehSemHoras ? '-' : minutosParaHora(l.horas_trabalhadas_minutos)
       const prev = ehSemHoras ? '-' : minutosParaHora(l.jornada_prevista_minutos)
 
-      const textoEntrada = ehAfastado ? 'AFASTADO' : l.eh_folga ? 'FOLGA' : l.entrada || '--:--'
-      const textoSaida = ehAfastado ? 'AFASTADO' : l.eh_folga ? 'FOLGA' : l.saida || '--:--'
+      const textoEntrada = ehAfastado
+        ? 'AFASTADO'
+        : ehFeriadoNaoTrab
+          ? 'FERIADO'
+          : l.eh_folga
+            ? 'FOLGA'
+            : l.entrada || '--:--'
+      const textoSaida = ehAfastado
+        ? 'AFASTADO'
+        : ehFeriadoNaoTrab
+          ? 'FERIADO'
+          : l.eh_folga
+            ? 'FOLGA'
+            : l.saida || '--:--'
 
       const bancoTipoLabel =
         l.banco_tipo === 'feriado' ? (isLojaShopping ? 'Feriado' : 'Dom/Fer') : 'Normal'
 
       return `
-      <tr style="${l.eh_folga || ehAfastado ? 'background-color: #f8fafc;' : ''}">
+      <tr style="${l.eh_folga || ehAfastado || ehFeriadoNaoTrab ? 'background-color: #f8fafc;' : ''}">
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace;">${formatarDataDDMMAA(l.data)}</td>
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center; font-weight: bold;">${l.dia_semana}</td>
         <td style="padding: 4px 6px; border: 1px solid #cbd5e1; text-align: center;">${textoEntrada}</td>

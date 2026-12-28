@@ -1274,6 +1274,61 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(resultado.saldoFeriadoMinutos).toBe(-480)
   })
 
+  it('Feriado não trabalhado: prevista 00:00, sem trabalhado, sem crédito/débito, saldo 0 e fora de Horas a Descontar', () => {
+    const lancamentos: PontoLancamentoDiario[] = [
+      // Dia útil de trabalho normal para dar contraste na semana
+      {
+        id: 'd1',
+        folha_id: 'f1',
+        data: '2026-12-23',
+        dia_semana: 'QUA',
+        dia_ordem: 3,
+        tipo_dia: 'trabalho',
+        entrada: '10:00',
+        intervalo1_saida: '14:00',
+        intervalo1_retorno: '15:00',
+        saida: '19:00',
+      },
+      // 25/12: loja de shopping fechada — feriado não trabalhado, sem batidas
+      {
+        id: 'fnt',
+        folha_id: 'f1',
+        data: '2026-12-25',
+        dia_semana: 'SEX',
+        dia_ordem: 5,
+        eh_feriado: true,
+        nome_feriado: 'Natal',
+        tipo_dia: 'feriado_nao_trabalhado',
+        feriado_opcao: 'pagar_100',
+      },
+      // Folga semanal na mesma semana (não interfere no feriado)
+      {
+        id: 'fs',
+        folha_id: 'f1',
+        data: '2026-12-27',
+        dia_semana: 'DOM',
+        dia_ordem: 7,
+        tipo_dia: 'folga_semanal',
+      },
+    ]
+
+    const resultado = recalcularEValidarGrade(lancamentos, '8h', false)
+    const diaFeriado = resultado.lancamentosAtualizados.find((l) => l.id === 'fnt')!
+
+    expect(diaFeriado.tipo_dia).toBe('feriado_nao_trabalhado')
+    expect(diaFeriado.eh_folga).toBe(false)
+    expect(diaFeriado.jornada_prevista_minutos).toBe(0)
+    expect(diaFeriado.horas_trabalhadas_minutos).toBe(0)
+    expect(diaFeriado.credito_minutos).toBe(0)
+    expect(diaFeriado.debito_minutos).toBe(0)
+    expect(diaFeriado.saldo_dia_minutos).toBe(0)
+    expect(diaFeriado.horas_compensar_minutos).toBe(0)
+    expect(diaFeriado.inconsistencias || []).toEqual([])
+
+    // Folha: nada de crédito/débito do dia do feriado nos consolidados
+    expect(resultado.totalHorasJustificadasMinutos).toBe(0)
+  })
+
   it('FASE 2c: feriado trabalhado com feriado_opcao folga_extra = folga extra (saldo 0, sem débito, sem inconsistência, conta como folga na semana 5x2)', () => {
     // Feriado TRABALHADO (batidas reais) com escolha 'folga_extra':
     // a folga entra ALÉM das 2 semanais — o dia não exige jornada (saldo 0,

@@ -1114,6 +1114,7 @@ export type TipoDiaPonto =
   | 'falta_justificada'
   | 'afastado'
   | 'ferias'
+  | 'feriado_nao_trabalhado'
 
 export interface PontoLancamentoDiario {
   id: string

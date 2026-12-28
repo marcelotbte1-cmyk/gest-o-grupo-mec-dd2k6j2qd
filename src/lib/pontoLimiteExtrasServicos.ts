@@ -38,6 +38,8 @@ export function aplicarLimiteExtrasNoLoteServicos(
 ): PontoLancamentoDiario[] {
   return itens.map((item) => {
     if (!item || !item.id) return item
+    // Feriado não trabalhado: dia zerado (sem batidas, sem jornada) — nada a truncar.
+    if (item.tipo_dia === 'feriado_nao_trabalhado') return item
     // Feriado trabalhado com folga extra não tem limite de extras (o dia é
     // descanso remunerado — o motor trata como banco 'feriado' com crédito integral).
     if (item.feriado_opcao === 'folga_extra') return item
