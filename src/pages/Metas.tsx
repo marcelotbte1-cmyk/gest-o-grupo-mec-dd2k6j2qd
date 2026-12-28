@@ -96,7 +96,7 @@ const MESES = [
 ]
 
 export const Metas: React.FC = () => {
-  const { user, perfil, isAdmin, canAccessAllStores, lojasAutorizadas } = useAuth()
+  const { user, perfil, isAdmin, canAccessAllStores, lojasAutorizadas, can } = useAuth()
 
   const { toast } = useToast()
 
@@ -221,13 +221,25 @@ export const Metas: React.FC = () => {
   // (perfilNomeNormalizado / podeAplicarPesosTodasLojas).
   const perfilLowerMetas = perfilNomeNormalizado.toLowerCase()
   const ehPerfilGerenteMetas = perfilLowerMetas.includes('gerente')
-  const restritoMesCorrenteEAnterior = !ehPerfilGerenteMetas && !podeAplicarPesosTodasLojas
+  const podeVerMetasVisualizarMatriz = can('metas', 'visualizar')
+  const podeVerMultiLojasSomenteVisualizacao =
+    !podeAplicarPesosTodasLojas && lojasAutorizadas.length > 1 && podeVerMetasVisualizarMatriz
+  const restritoMesCorrenteEAnterior =
+    !ehPerfilGerenteMetas && !podeAplicarPesosTodasLojas && !podeVerMultiLojasSomenteVisualizacao
 
   const agoraMetas = new Date()
   const anoAtualMetas = agoraMetas.getFullYear()
   const mesAtualMetas = agoraMetas.getMonth() + 1
   const mesAnteriorMetas = mesAtualMetas === 1 ? 12 : mesAtualMetas - 1
   const anoMesAnteriorMetas = mesAtualMetas === 1 ? anoAtualMetas - 1 : anoAtualMetas
+
+  // MATRIZ VIVA: quem tem metas=visualizar na matriz E mais de uma loja autorizada
+  // (lojasAutorizadas do AuthContext) enxerga TODAS AS SUAS lojas em SOMENTE
+  // VISUALIZAÇÃO — grade histórica, seletor de lojas/ano e visão 'todas' — mas sem
+  // NENHUM poder de escrita (aplicar pesos, editar metas, importar, reprocessar,
+  // gerar/recalcular distribuição, disparos de envio). Sem lista de nomes: a fonte
+  // é a matriz (can('metas','visualizar')) + os vínculos já carregados no AuthContext
+  // (podeVerMultiLojasSomenteVisualizacao, declarado junto às permissões acima).
 
   // Perfil restrito: ano fixo no corrente, aba direto na Distribuição Diária e
   // mês de distribuição limitado ao corrente/anterior (sem navegar além).
@@ -280,6 +292,10 @@ export const Metas: React.FC = () => {
         // também veem a loja CANAIS (Vendas Corporativas) na seleção de metas, pois este canal
         // acontece dentro da L02; nenhuma outra loja vê Canais.
         const perfilNormalizado = (perfil || user?.perfil || '').trim()
+        // MATRIZ VIVA: além dos perfis de escritório (via lista fixa legada), quem tem
+        // metas=visualizar na matriz E mais de uma loja autorizada também enxerga todas
+        // as SUAS lojas (lojasAutorizadas) — somente visualização (escrita continua
+        // bloqueada por podeAplicarPesosTodasLojas/podeEditarMetas).
         const podeVerTodasLojasLocal =
           isAdmin ||
           canAccessAllStores ||
@@ -289,7 +305,8 @@ export const Metas: React.FC = () => {
             'Auxiliar financeiro',
             'Auxiliar Financeiro',
             'RH',
-          ].includes(perfilNormalizado)
+          ].includes(perfilNormalizado) ||
+          podeVerMultiLojasSomenteVisualizacao
 
         let lojasFiltradas: Loja[] = []
 
@@ -371,7 +388,17 @@ export const Metas: React.FC = () => {
     init()
   }, [lojasAutorizadas, perfil, isAdmin, canAccessAllStores, user])
 
-  const modoTodasLojas = lojaSelecionadaId === 'todas' && podeAplicarPesosTodasLojas
+  // Visão 'todas' liberada também para o somente-visualização multi-loja (a escrita
+  // permanece decidida por podeAplicarPesosTodasLojas/podeEditarMetas downstream).
+  const modoTodasLojas =
+    lojaSelecionadaId === 'todas' &&
+    (podeAplicarPesosTodasLojas || podeVerMultiLojasSomenteVisualizacao)
+
+  // Poder de ESCRITA em metas: quem só tem metas=visualizar na matriz (perfil Mkt e
+  // semelhantes) NUNCA escreve — nenhum botão de edição, importação, pesos ou
+  // reprocessamento. Perfis Administrador/Financeiro/Auxiliar financeiro/RH (e Admin)
+  // mantêm exatamente os poderes de sempre via podeEditarMetas.
+  const podeEditarMetasSomenteEscrita = podeEditarMetas && !podeVerMultiLojasSomenteVisualizacao
 
   // Carregar dados consolidados de todas as lojas
   const carregarDadosTodasLojas = async () => {
@@ -986,7 +1013,7 @@ export const Metas: React.FC = () => {
                 <SelectValue placeholder="Selecione a Loja" />
               </SelectTrigger>
               <SelectContent>
-                {podeAplicarPesosTodasLojas && (
+                {(podeAplicarPesosTodasLojas || podeVerMultiLojasSomenteVisualizacao) && (
                   <SelectItem
                     value="todas"
                     className="text-xs font-semibold text-indigo-900 bg-indigo-50/50"
@@ -1070,7 +1097,7 @@ export const Metas: React.FC = () => {
             </div>
           )}
 
-          {podeEditarMetas && !modoTodasLojas && (
+          {podeEditarMetasSomenteEscrita && !modoTodasLojas && (
             <>
               <Button
                 variant="default"
@@ -1110,7 +1137,7 @@ export const Metas: React.FC = () => {
             </>
           )}
 
-          {podeExportarPdfMetas && (
+          {podeExportarPdfMetas && !podeVerMultiLojasSomenteVisualizacao && (
             <div className="flex items-center gap-1.5 pl-1 border-l border-slate-200">
               <input
                 type="month"
@@ -1154,7 +1181,7 @@ export const Metas: React.FC = () => {
               </Button>
 
               {/* Exportadores da aba Distribuição Diária: Loja (XLSX) e Todas (ZIP) */}
-              {abaAtiva === 'distribuicao_diaria' && (
+              {abaAtiva === 'distribuicao_diaria' && !podeVerMultiLojasSomenteVisualizacao && (
                 <>
                   <Button
                     variant="outline"
@@ -1535,7 +1562,7 @@ export const Metas: React.FC = () => {
           <PainelAcompanhamentoEnviosMetas
             competencia={`${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`}
             lojas={lojas}
-            podeDisparar={podeEditarMetas}
+            podeDisparar={podeEditarMetasSomenteEscrita}
           />
         ) : (
           <GradeConsolidadaGrupo
@@ -2446,7 +2473,7 @@ export const Metas: React.FC = () => {
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                disabled={!podeEditarMetas}
+                                disabled={!podeEditarMetasSomenteEscrita}
                                 onClick={() => {
                                   setMesParaEditar(mes.num)
                                   setModalEditarMensalOpen(true)
@@ -2520,7 +2547,7 @@ export const Metas: React.FC = () => {
                     Atualizar
                   </Button>
 
-                  {podeEditarMetas && (
+                  {podeEditarMetasSomenteEscrita && (
                     <div className="flex items-center gap-2">
                       <Button
                         variant="outline"
@@ -2591,6 +2618,7 @@ export const Metas: React.FC = () => {
                       </Button>
                     </div>
                   )}
+                  {/* FIM_BLOCO_ESCRITA_DISTRIBUICAO */}
                 </div>
               </div>
 
@@ -2623,7 +2651,7 @@ export const Metas: React.FC = () => {
                     <p className="text-xs text-slate-600">
                       Nenhuma distribuição diária gerada para este mês ainda.
                     </p>
-                    {podeEditarMetas && (
+                    {podeEditarMetasSomenteEscrita && (
                       <Button
                         size="sm"
                         onClick={() => setModalDistribuicaoHistoricaOpen(true)}
@@ -2972,7 +3000,7 @@ export const Metas: React.FC = () => {
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  disabled={!podeEditarMetas}
+                                  disabled={!podeEditarMetasSomenteEscrita}
                                   onClick={() => {
                                     setDiaParaEditar(item)
                                     setModalEditarDiaOpen(true)
@@ -3169,7 +3197,7 @@ export const Metas: React.FC = () => {
             <PainelAcompanhamentoEnviosMetas
               competencia={`${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`}
               lojas={lojas}
-              podeDisparar={podeEditarMetas}
+              podeDisparar={podeEditarMetasSomenteEscrita}
             />
           )}
         </>
