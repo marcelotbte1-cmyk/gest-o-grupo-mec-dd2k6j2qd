@@ -249,8 +249,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Escritório sem vínculo: vazio — e o seletor global (lojaAtiva) continua
       // funcionando por conta própria, sem virar identidade de sessão do usuário.
       const ehLojaValida = (loja?: Loja | null) => Boolean(loja && !ehVirtual(loja.codigo))
+      // Vínculo principal da sessão: quando o vínculo marcado como loja_principal está
+      // ausente ou desativado (ativo=false — já filtrado fora da busca), o fallback
+      // NÃO pode cair em qualquer vínculo: unidades virtuais (CANAIS/RET) deixariam a
+      // sessão sem loja válida (caso real: supervisor02 com L06 desativado caindo em
+      // CANAIS). Preferência: vínculo principal REAL → primeira loja REAL entre os
+      // vínculos ativos → loja virtual apenas se não houver nenhuma real.
+      const expandLoja = (ul?: UsuarioLoja) => ul?.expand?.loja_id as Loja | undefined
+      const lojaPrincipalMarcada = expandLoja(userLojas.find((ul) => ul.loja_principal))
       const lojaVinculoPrincipal =
-        userLojas.find((ul) => ul.loja_principal)?.expand?.loja_id || userLojas[0]?.expand?.loja_id
+        (lojaPrincipalMarcada && ehLojaValida(lojaPrincipalMarcada)
+          ? lojaPrincipalMarcada
+          : null) ||
+        expandLoja(userLojas.find((ul) => ehLojaValida(expandLoja(ul)))) ||
+        lojaPrincipalMarcada ||
+        expandLoja(userLojas[0])
       const codigoLojaPrincipal = ehLojaValida(lojaVinculoPrincipal as Loja | null | undefined)
         ? (lojaVinculoPrincipal as Loja).codigo
         : ''
