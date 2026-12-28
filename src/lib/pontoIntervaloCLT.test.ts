@@ -213,7 +213,42 @@ describe('validarIntervalosCLTGrade', () => {
   })
 })
 
-describe('VIGÊNCIA ESCALA 5x2 (14/12/2026) — intervalo intrajornada', () => {
+describe('ESCALA 5x2 — intervalo intrajornada (regra permanente)', () => {
+  it('5x2 caso real 19/12/2026 (15:00–22:30, 30min de intervalo): NÃO bloqueia', () => {
+    const lanc = dia({
+      data: '2026-12-19',
+      entrada: '15:00',
+      intervalo1_saida: '19:00',
+      intervalo1_retorno: '19:30',
+      saida: '22:30',
+      horas_trabalhadas_minutos: 420,
+      jornada_prevista_minutos: 432,
+    })
+    const r = validarIntervaloCLT(lanc, '6h', '5x2', '2026-12-19')
+    expect(r.bloqueado).toBe(false)
+    expect(r.mensagem).toBe('')
+    expect(validarIntervalosCLTGrade([lanc], '6h', '5x2')).toHaveLength(0)
+  })
+
+  it('5x2 com mais de 7h trabalhadas e intervalo de 30min: continua bloqueado (1h obrigatória)', () => {
+    const r = validarIntervaloCLT(
+      dia({
+        data: '2026-12-19',
+        entrada: '15:00',
+        intervalo1_saida: '19:00',
+        intervalo1_retorno: '19:30',
+        saida: '23:00',
+        horas_trabalhadas_minutos: 450,
+        jornada_prevista_minutos: 432,
+      }),
+      '6h',
+      '5x2',
+      '2026-12-19',
+    )
+    expect(r.bloqueado).toBe(true)
+    expect(r.mensagem).toBe('Jornada acima de 6 horas: obrigatório no mínimo 1 hora de intervalo')
+  })
+
   it('jornada 6h em 5x2 pós-vigência: dia com 7h12 trabalhadas e 30min de intervalo ACUSA exigência de 1h de almoço', () => {
     // Pós 14/12/2026 a exceção do lanche 15–30min morre na 5x2: a prevista da 6h
     // passa a 7:12 e o dia com 7h12 trabalhadas cai na faixa "acima de 6h"

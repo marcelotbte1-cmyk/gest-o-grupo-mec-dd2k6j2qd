@@ -1,9 +1,5 @@
 import type { PontoLancamentoDiario, TipoJornadaPonto } from '@/types'
-import {
-  calcularHorasTrabalhadasDia,
-  normalizarEscalaPonto,
-  VIGENCIA_ESCALA_5X2,
-} from './pontoCalculos'
+import { calcularHorasTrabalhadasDia, normalizarEscalaPonto } from './pontoCalculos'
 
 /**
  * VALIDAÇÃO CLT DE INTERVALO INTRAJORNADA (compartilhada por toda a rotina de folha de ponto):
@@ -56,7 +52,7 @@ export function validarIntervaloCLT(
   lanc: Partial<PontoLancamentoDiario>,
   tipoJornada?: TipoJornadaPonto,
   escala?: string,
-  dataIso?: string,
+  _dataIso?: string,
 ): ResultadoValidacaoIntervaloCLT {
   const { trabalhadoMinutos, intervaloTotalMinutos, incompleto } = calcularHorasTrabalhadasDia(lanc)
 
@@ -110,21 +106,26 @@ export function validarIntervaloCLT(
     }
   }
 
-  // EXCEÇÃO JORNADA 6h (regra definitiva do usuário):
-  // - até 1h extra (dia de até 7h): intervalo de 15 a 30 minutos é VÁLIDO
-  //   (bloqueia somente abaixo de 15 min);
-  // - acima de 1h extra (dia acima de 7h): 1 hora de almoço obrigatória.
-  // Demais regimes mantêm a regra atual (até 6h: 15 min; acima de 6h: 1h).
-  //
-  // VIGÊNCIA DA ESCALA 5x2 (14/12/2026): a exceção do lanche de 30 min DEIXA de
-  // valer para dias >= 14/12/2026 em folha 5x2 — o dia da 6h passa a ter mais de
-  // 7h de jornada (prevista 7:12) e exige o mínimo CLT geral de 1h de almoço,
-  // sem exceção. Datas anteriores mantêm a régua antiga (lanche 15–30 min).
-  const lanche30ExcecaoAtiva = !(
-    normalizarEscalaPonto(escala) === '5x2' &&
-    (dataIso || '').split(/[T\s]/)[0] >= VIGENCIA_ESCALA_5X2
-  )
-  if (String(tipoJornada || '') === '6h' && lanche30ExcecaoAtiva) {
+  // ESCALA 5x2 (todos os regimes, regra permanente decidida pelo usuário em 28/12/2026):
+  // - até 7h trabalhadas: basta lanche (mínimo 15 min; 30 min de lanche é válido);
+  // - acima de 7h trabalhadas: 1 hora de almoço obrigatória, sem exceção.
+  // Não há data de vigência para esta regra.
+  if (normalizarEscalaPonto(escala) === '5x2') {
+    const limite = trabalhadoMinutos <= 7 * 60 ? 15 : 60
+    const bloqueado = intervaloTotalMinutos < limite
+    return {
+      bloqueado,
+      mensagem: bloqueado ? (limite === 15 ? MSG_INTERVALO_ACIMA_4H : MSG_INTERVALO_ACIMA_6H) : '',
+      aviso: null,
+      jornadaMinutos: trabalhadoMinutos,
+      intervaloMinutos: intervaloTotalMinutos,
+    }
+  }
+
+  // EXCEÇÃO JORNADA 6h (escalas que não são 5x2):
+  // - até 7h trabalhadas: intervalo de 15 a 30 minutos é VÁLIDO (bloqueia somente abaixo de 15 min);
+  // - acima de 7h: 1 hora de almoço obrigatória.
+  if (String(tipoJornada || '') === '6h') {
     if (trabalhadoMinutos <= 7 * 60) {
       const bloqueado = intervaloTotalMinutos < 15
       return {
