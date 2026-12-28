@@ -1123,15 +1123,10 @@ export function recalcularEValidarGrade(
     const diaSeguinte = atualizados[i + 1]
 
     // Feriado não trabalhado não tem jornada: nunca participa da checagem de
-    // descanso interjornada (o tipo é zerado pelo motor antes de aqui chegar).
-    const diaAtualTrabalho =
-      diaAtual.tipo_dia === 'trabalho' &&
-      diaAtual.tipo_dia !== 'feriado_nao_trabalhado' &&
-      !diaAtual.eh_folga
-    const diaSeguinteTrabalho =
-      diaSeguinte.tipo_dia === 'trabalho' &&
-      diaSeguinte.tipo_dia !== 'feriado_nao_trabalhado' &&
-      !diaSeguinte.eh_folga
+    // descanso interjornada (o tipo é zerado pelo motor antes de aqui chegar —
+    // logo, qualquer tipo_dia !== 'trabalho' já fica de fora).
+    const diaAtualTrabalho = diaAtual.tipo_dia === 'trabalho' && !diaAtual.eh_folga
+    const diaSeguinteTrabalho = diaSeguinte.tipo_dia === 'trabalho' && !diaSeguinte.eh_folga
 
     if (diaAtualTrabalho && diaSeguinteTrabalho && diaAtual.saida && diaSeguinte.entrada) {
       const sMinutos = horaParaMinutos(diaAtual.saida)

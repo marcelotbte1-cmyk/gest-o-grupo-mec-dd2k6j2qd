@@ -1326,7 +1326,7 @@ describe('Cálculos e Regras de Folha de Ponto', () => {
     expect(diaFeriado.inconsistencias || []).toEqual([])
 
     // Folha: nada de crédito/débito do dia do feriado nos consolidados
-    expect(resultado.totalHorasJustificadasMinutos).toBe(0)
+    expect(resultado.totalJustificadoMinutos).toBe(0)
   })
 
   it('FASE 2c: feriado trabalhado com feriado_opcao folga_extra = folga extra (saldo 0, sem débito, sem inconsistência, conta como folga na semana 5x2)', () => {

@@ -2936,6 +2936,7 @@ export function FolhaPontoGrade() {
                       'folga_banco_horas',
                       'folga_compensatoria',
                       'folga_feriado',
+                      'feriado_nao_trabalhado',
                       'falta_injustificada',
                       'falta_justificada',
                       'afastado',
