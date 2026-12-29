@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react'
+import { BarChart3 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useFiltroPersistente } from '@/hooks/useFiltroPersistente'
 import pb from '@/lib/pocketbase/client'
@@ -50,6 +51,7 @@ import { ModalEditarDiaDistribuicao } from '@/components/metas/ModalEditarDiaDis
 import { ModalCampanhasLoja } from '@/components/metas/ModalCampanhasLoja'
 import { ModalImportarFechamentosRetroativos } from '@/components/metas/ModalImportarFechamentosRetroativos'
 import { GradeConsolidadaGrupo, LojaMetasAgrupadas } from '@/components/metas/GradeConsolidadaGrupo'
+import { RelatorioMensal } from '@/components/metas/RelatorioMensal'
 import {
   carregarHistoricoTmTicketsAnoAnterior,
   regenerarEPersistirTmTicketsDistribuicao,
@@ -137,7 +139,7 @@ export const Metas: React.FC = () => {
     `${new Date().getFullYear()}-12-31`,
   )
   const [abaAtiva, setAbaAtiva] = useFiltroPersistente<
-    'grade_mensal' | 'distribuicao_diaria' | 'acompanhamento_envios'
+    'grade_mensal' | 'distribuicao_diaria' | 'acompanhamento_envios' | 'relatorio_mensal'
   >('metas', 'aba', 'grade_mensal')
 
   // Configuração do modelo da loja
@@ -1525,6 +1527,27 @@ export const Metas: React.FC = () => {
 
         <button
           type="button"
+          onClick={() => setAbaAtiva('relatorio_mensal')}
+          style={
+            abaAtiva === 'relatorio_mensal'
+              ? {
+                  backgroundColor: 'var(--cor-cabecalho-fundo, #0f172a)',
+                  color: 'var(--cor-cabecalho-texto, #ffffff)',
+                }
+              : undefined
+          }
+          className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
+            abaAtiva === 'relatorio_mensal'
+              ? 'shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          Relatório mensal
+        </button>
+
+        <button
+          type="button"
           onClick={() => setAbaAtiva('acompanhamento_envios')}
           style={
             abaAtiva === 'acompanhamento_envios'
@@ -1558,7 +1581,9 @@ export const Metas: React.FC = () => {
 
       {/* MODO TODAS AS LOJAS: GRADE CONSOLIDADA DO GRUPO */}
       {modoTodasLojas ? (
-        abaAtiva === 'acompanhamento_envios' ? (
+        abaAtiva === 'relatorio_mensal' ? (
+          <RelatorioMensal lojas={lojas} />
+        ) : abaAtiva === 'acompanhamento_envios' ? (
           <PainelAcompanhamentoEnviosMetas
             competencia={`${anoSelecionado}-${String(mesDistribuicao).padStart(2, '0')}`}
             lojas={lojas}
