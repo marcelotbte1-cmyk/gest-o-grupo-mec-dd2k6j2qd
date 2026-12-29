@@ -82,6 +82,7 @@ import {
 } from '@/lib/exportacaoCaixa'
 
 export interface LinhaCaixinhaItem extends LinhaCaixinhaItemBase {
+  loja_id?: string
   lojaCodigo?: string
   statusAuditoria?: string
   classificacao?: string
@@ -310,6 +311,7 @@ export const Caixinha: React.FC = () => {
 
         return {
           id: r.id,
+          loja_id: r.loja_id,
           mesRef: r.mes_ref || '',
           data: dataIso,
           descricao: r.descricao || '',
@@ -464,7 +466,7 @@ export const Caixinha: React.FC = () => {
     let acumulado = 0
     let ultimaAnterior = ''
     movimentos.forEach((m) => {
-      if ((m as any).loja_id !== lojaRef) return
+      if (m.loja_id !== lojaRef) return
       const chave = chaveMesRef(m.mesRef)
       if (!chave || chave >= chaveExibida) return
       acumulado += (m.credito || 0) - (m.debito || 0)
