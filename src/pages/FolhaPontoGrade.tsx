@@ -409,6 +409,19 @@ export function FolhaPontoGrade() {
             folha?.status !== 'Fechada' &&
             folha?.status !== 'Aguardando assinaturas'
 
+  // BLOQUEIO DO CAMPO "+ FERIADO": marcar/desmarcar dia como feriado gera horas
+  // no banco Feriado/Domingo — não é ação do funcionário comum. Permitido
+  // SOMENTE para Administrador, RH, Gerente de Loja e perfis de Supervisor
+  // (perfil contendo 'Supervisor'). Funcionário, perfil 'Loja' e demais perfis
+  // não veem o botão e o toggle é recusado com toast.
+  const perfilNormalizado = (perfil || '').trim().toLowerCase()
+  const podeMarcarFeriado =
+    isAdmin ||
+    perfilNormalizado === 'rh' ||
+    perfilNormalizado === 'gerente de loja' ||
+    perfilNormalizado === 'gerente' ||
+    perfilNormalizado.includes('supervisor')
+
   // BLOQUEIO POR 3 DIAS CORRIDOS PELO PREENCHIMENTO — por dia, na tela do FUNCIONÁRIO comum
   // (a autoridade é o backend: pocketbase/hooks/ponto_bloqueio.js). RH e
   // Administrador continuam editando dias trancados.
@@ -1412,6 +1425,12 @@ export function FolhaPontoGrade() {
   // Alternar se o dia é feriado (ex.: Feriado Municipal ou Estadual)
   const handleToggleFeriado = (index: number) => {
     if (!podeEditar) return
+    if (!podeMarcarFeriado) {
+      toast.error(
+        'Somente gerentes, supervisores, RH e administrador podem marcar dia como feriado',
+      )
+      return
+    }
     // JANELA DE CONTRATO: dia anterior à admissão / posterior à rescisão não
     // muda de tipo NEM volta a 'trabalho' — um dia fora do contrato nunca gera
     // falta injustificada em nenhum caminho (alteração de tipo inclusive).
@@ -3012,18 +3031,29 @@ export function FolhaPontoGrade() {
                           </button>
                         )}
 
-                        {/* Feriados Automáticos ou Manuais */}
+                        {/* Feriados Automáticos ou Manuais — toggle SOMENTE para
+                            Administrador, RH, Gerente e Supervisor (podeMarcarFeriado);
+                            funcionário/Loja vê o rótulo sem botão de clique. */}
                         <div className="truncate">
                           {item.eh_feriado ? (
-                            <button
-                              type="button"
-                              onClick={() => handleToggleFeriado(index)}
-                              title="Feriado ativo. Clique para desmarcar se for dia normal."
-                              className="text-[10px] text-indigo-700 font-semibold hover:underline truncate block"
-                            >
-                              ★ {item.nome_feriado || 'Feriado'}
-                            </button>
-                          ) : (
+                            podeMarcarFeriado ? (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleFeriado(index)}
+                                title="Feriado ativo. Clique para desmarcar se for dia normal."
+                                className="text-[10px] text-indigo-700 font-semibold hover:underline truncate block"
+                              >
+                                ★ {item.nome_feriado || 'Feriado'}
+                              </button>
+                            ) : (
+                              <span
+                                className="text-[10px] text-indigo-700 font-semibold truncate block"
+                                title="Somente gerentes, supervisores, RH e administrador podem marcar dia como feriado"
+                              >
+                                ★ {item.nome_feriado || 'Feriado'}
+                              </span>
+                            )
+                          ) : podeMarcarFeriado ? (
                             <button
                               type="button"
                               onClick={() => handleToggleFeriado(index)}
@@ -3032,7 +3062,7 @@ export function FolhaPontoGrade() {
                             >
                               + feriado
                             </button>
-                          )}
+                          ) : null}
                         </div>
                         {/* FASE 2c — PARTE 1: seletor SÓ no dia FERIADO TRABALHADO
                             (eh_feriado e tipo trabalho): destino das horas — folga
